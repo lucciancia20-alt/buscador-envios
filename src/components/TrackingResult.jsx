@@ -83,6 +83,21 @@ export function buildWhatsAppShareUrl(data, summary, origin) {
   return `https://api.whatsapp.com/send?text=${encodeURIComponent(mensaje)}`;
 }
 
+export function isInternationalShipment(data) {
+  const code = String(data?.normalizedCode || '').trim().toUpperCase();
+  if (!code) return false;
+  if (data?.category === 'internacional') return true;
+  if (/^SP\d{9}[A-Z]{2}$/.test(code)) return true;
+  const s10 = code.match(/^([A-Z]{2})\d{9}([A-Z]{2})$/);
+  return Boolean(s10 && s10[2] !== 'AR');
+}
+
+export function build17TrackUrl(code) {
+  const normalized = String(code || '').trim().toUpperCase();
+  if (!normalized) return null;
+  return `https://t.17track.net/es#nums=${encodeURIComponent(normalized)}`;
+}
+
 export default function TrackingResult({ data, onRefresh, loading, retrying }) {
   const [copiedKey, setCopiedKey] = useState(null);
 
@@ -90,6 +105,8 @@ export default function TrackingResult({ data, onRefresh, loading, retrying }) {
 
   const codeToCopy = data.normalizedCode || data.rawCode || '';
   const status = data.status || data.code;
+  const isInternational = isInternationalShipment(data);
+  const track17Url = isInternational ? build17TrackUrl(data.normalizedCode) : null;
 
   const handleCopy = async (text, key = 'main') => {
     if (!text) return;
@@ -253,7 +270,24 @@ export default function TrackingResult({ data, onRefresh, loading, retrying }) {
               </p>
             )}
 
+            {!isInvalid && track17Url && (
+              <p className="text-xs text-zinc-400">
+                Si todavía está en viaje desde el exterior, podés seguirlo en 17TRACK.
+              </p>
+            )}
+
             <div className="flex flex-wrap items-center gap-2 pt-1">
+              {!isInvalid && track17Url && (
+                <a
+                  href={track17Url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-200 transition-colors hover:border-sky-400/50 hover:bg-sky-500/15 hover:text-sky-100"
+                >
+                  <span>Ver seguimiento internacional en 17TRACK</span>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
               {data.officialUrl && (
                 <a
                   href={data.officialUrl}
@@ -327,6 +361,19 @@ export default function TrackingResult({ data, onRefresh, loading, retrying }) {
                 <MessageCircle className="h-3.5 w-3.5" />
                 <span>WhatsApp</span>
               </a>
+
+              {track17Url && (
+                <a
+                  href={track17Url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 text-xs text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
+                  title="Ver tramo de origen en 17TRACK"
+                >
+                  <span>17TRACK</span>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
 
               {data.associatedPiece &&
                 data.associatedPiece.replace(/-/g, '') !== data.normalizedCode && (
