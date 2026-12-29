@@ -13,20 +13,72 @@ import {
   Tag,
   AlertTriangle,
   Loader2,
+  MessageCircle,
+  Info,
 } from 'lucide-react';
+import { PROGRESS_STEPS, translateTrackingStatus } from '../utils/statusTranslator';
 
-function getStatusBadgeStyle(status = '') {
-  const s = status.toLowerCase();
-  if (s.includes('entregado')) {
-    return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300';
-  }
-  if (s.includes('distribuci') || s.includes('camino') || s.includes('tránsito') || s.includes('transito')) {
-    return 'border-amber-400/40 bg-amber-400/10 text-amber-300';
-  }
-  if (s.includes('devuelto') || s.includes('rechazado') || s.includes('fallido')) {
-    return 'border-rose-500/30 bg-rose-500/10 text-rose-300';
-  }
-  return 'border-zinc-700 bg-zinc-800/80 text-zinc-200';
+const TONE_STYLES = {
+  emerald: {
+    badge: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
+    stepActive: 'border-emerald-400 bg-emerald-400 text-zinc-950',
+    stepDone: 'border-emerald-500/60 bg-emerald-500/20 text-emerald-300',
+    lineDone: 'bg-emerald-500/60',
+    card: 'border-emerald-500/25 bg-emerald-500/5 text-emerald-100',
+    icon: 'text-emerald-400',
+  },
+  amber: {
+    badge: 'border-amber-400/40 bg-amber-400/10 text-amber-300',
+    stepActive: 'border-amber-400 bg-amber-400 text-zinc-950',
+    stepDone: 'border-amber-400/60 bg-amber-400/20 text-amber-300',
+    lineDone: 'bg-amber-400/60',
+    card: 'border-amber-500/25 bg-amber-500/5 text-amber-100',
+    icon: 'text-amber-400',
+  },
+  sky: {
+    badge: 'border-sky-400/40 bg-sky-400/10 text-sky-300',
+    stepActive: 'border-sky-400 bg-sky-400 text-zinc-950',
+    stepDone: 'border-sky-400/60 bg-sky-400/20 text-sky-300',
+    lineDone: 'bg-sky-400/60',
+    card: 'border-sky-500/25 bg-sky-500/5 text-sky-100',
+    icon: 'text-sky-400',
+  },
+  rose: {
+    badge: 'border-rose-500/40 bg-rose-500/10 text-rose-300',
+    stepActive: 'border-rose-400 bg-rose-500 text-zinc-950',
+    stepDone: 'border-rose-500/60 bg-rose-500/20 text-rose-300',
+    lineDone: 'bg-rose-500/60',
+    card: 'border-rose-500/30 bg-rose-500/10 text-rose-100',
+    icon: 'text-rose-400',
+  },
+  neutral: {
+    badge: 'border-zinc-700 bg-zinc-800/80 text-zinc-200',
+    stepActive: 'border-amber-400 bg-amber-400 text-zinc-950',
+    stepDone: 'border-zinc-600 bg-zinc-800 text-zinc-200',
+    lineDone: 'bg-zinc-600',
+    card: 'border-zinc-800 bg-zinc-950 text-zinc-200',
+    icon: 'text-zinc-400',
+  },
+};
+
+export function buildWhatsAppShareUrl(data, summary, origin) {
+  const code = data?.normalizedCode || data?.rawCode || '';
+  const latest = Array.isArray(data?.movements) && data.movements.length > 0 ? data.movements[0] : null;
+  const pieceDiffers =
+    data?.associatedPiece && data.associatedPiece.replace(/-/g, '') !== code;
+
+  const lines = [
+    `📦 *Seguimiento de envío*: ${code}`,
+    pieceDiffers ? `🔖 Pieza asociada: ${data.associatedPiece}` : null,
+    `📍 *Estado*: ${summary.shortLabel}${latest?.historia ? ` — ${latest.historia}` : ''}`,
+    latest?.planta || latest?.fecha
+      ? `🏢 ${[latest?.planta, latest?.fecha].filter(Boolean).join(' · ')}`
+      : null,
+    `💬 ${summary.plainExplanation}`,
+    `🔗 Ver seguimiento actualizado: ${origin}/?code=${encodeURIComponent(code)}`,
+  ].filter(Boolean);
+
+  return `https://wa.me/?text=${encodeURIComponent(lines.join('\n'))}`;
 }
 
 export default function TrackingResult({ data, onRefresh, loading, retrying }) {
@@ -44,7 +96,7 @@ export default function TrackingResult({ data, onRefresh, loading, retrying }) {
       setCopiedKey(key);
       setTimeout(() => setCopiedKey(null), 2000);
     } catch {
-      // Fallback silencioso si el navegador restringe portapapeles
+      // Fallback silencioso
     }
   };
 
@@ -233,12 +285,17 @@ export default function TrackingResult({ data, onRefresh, loading, retrying }) {
   }
 
   // Resultado exitoso con movimientos
+  const summary = translateTrackingStatus(data);
+  const toneStyle = TONE_STYLES[summary.tone] || TONE_STYLES.neutral;
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const whatsappUrl = buildWhatsAppShareUrl(data, summary, origin);
+
   return (
     <section className="space-y-4">
       <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-5 sm:p-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-mono text-xl font-bold tracking-wider text-zinc-100 sm:text-2xl">
                 {data.normalizedCode}
               </h2>
@@ -256,6 +313,17 @@ export default function TrackingResult({ data, onRefresh, loading, retrying }) {
                 )}
                 <span>{copiedKey === 'main' ? 'Copiado' : 'Copiar'}</span>
               </button>
+
+              <a
+                href={whatsappUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-xs font-medium text-emerald-300 transition-colors hover:border-emerald-400/50 hover:bg-emerald-500/15"
+                title="Compartir seguimiento por WhatsApp"
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+                <span>WhatsApp</span>
+              </a>
 
               {data.associatedPiece &&
                 data.associatedPiece.replace(/-/g, '') !== data.normalizedCode && (
@@ -285,12 +353,14 @@ export default function TrackingResult({ data, onRefresh, loading, retrying }) {
 
           <div className="flex flex-wrap items-center gap-2">
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${getStatusBadgeStyle(
-                data.currentStatus
-              )}`}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${toneStyle.badge}`}
             >
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              <span>{data.currentStatus}</span>
+              {summary.isAlert ? (
+                <AlertTriangle className="h-3.5 w-3.5" />
+              ) : (
+                <CheckCircle2 className="h-3.5 w-3.5" />
+              )}
+              <span>{summary.shortLabel}</span>
             </span>
 
             <button
@@ -303,6 +373,66 @@ export default function TrackingResult({ data, onRefresh, loading, retrying }) {
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Actualizar</span>
             </button>
+          </div>
+        </div>
+
+        {/* Barra de progreso visual (4 etapas) */}
+        <div className="mt-6 border-t border-zinc-800/80 pt-5">
+          <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
+            {PROGRESS_STEPS.map((item, idx) => {
+              const isCurrent = item.step === summary.step;
+              const isDone = item.step < summary.step;
+
+              return (
+                <div key={item.step} className="relative flex flex-col items-center text-center">
+                  {/* Línea conectora derecha */}
+                  {idx < PROGRESS_STEPS.length - 1 && (
+                    <div
+                      className={`absolute left-1/2 top-3.5 h-[2px] w-full ${
+                        isDone ? toneStyle.lineDone : 'bg-zinc-800'
+                      }`}
+                      aria-hidden="true"
+                    />
+                  )}
+
+                  <div
+                    className={`relative z-10 flex h-7 w-7 items-center justify-center rounded-full border text-xs font-bold transition-colors ${
+                      isCurrent
+                        ? toneStyle.stepActive
+                        : isDone
+                          ? toneStyle.stepDone
+                          : 'border-zinc-800 bg-zinc-950 text-zinc-600'
+                    }`}
+                  >
+                    {isDone ? <Check className="h-3.5 w-3.5" /> : item.step}
+                  </div>
+
+                  <span
+                    className={`mt-2 text-[11px] leading-tight sm:text-xs ${
+                      isCurrent
+                        ? 'font-semibold text-zinc-100'
+                        : isDone
+                          ? 'text-zinc-300'
+                          : 'text-zinc-500'
+                    }`}
+                  >
+                    {item.label}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Explicación en lenguaje simple */}
+          <div
+            className={`mt-4 flex items-start gap-2.5 rounded-lg border px-3.5 py-3 text-xs leading-relaxed sm:text-sm ${toneStyle.card}`}
+          >
+            {summary.isAlert ? (
+              <AlertTriangle className={`mt-0.5 h-4 w-4 shrink-0 ${toneStyle.icon}`} />
+            ) : (
+              <Info className={`mt-0.5 h-4 w-4 shrink-0 ${toneStyle.icon}`} />
+            )}
+            <p>{summary.plainExplanation}</p>
           </div>
         </div>
       </div>

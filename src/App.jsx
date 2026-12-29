@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Package, QrCode } from 'lucide-react';
 import SearchBar from './components/SearchBar';
 import TrackingResult from './components/TrackingResult';
 import RecentHistory from './components/RecentHistory';
 import QrModal from './components/QrModal';
+import BarcodeScannerModal from './components/BarcodeScannerModal';
 
 const HISTORY_KEY = 'buscador_correo_history_v1';
 const MAX_HISTORY = 8;
@@ -19,6 +20,22 @@ function loadHistory() {
   }
 }
 
+function updateUrlCodeParam(code) {
+  if (typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    if (code) {
+      url.searchParams.set('code', code);
+    } else {
+      url.searchParams.delete('code');
+    }
+    const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+    window.history.replaceState(null, '', nextUrl);
+  } catch {
+    // noop
+  }
+}
+
 export default function App() {
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
@@ -27,6 +44,7 @@ export default function App() {
   const [history, setHistory] = useState(loadHistory);
   const [selectTrigger, setSelectTrigger] = useState(0);
   const [qrOpen, setQrOpen] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
   const retryTimerRef = useRef(null);
 
   useEffect(() => {
@@ -43,7 +61,7 @@ export default function App() {
     };
   }, []);
 
-  const saveToHistory = (code, statusLabel) => {
+  const saveToHistory = useCallback((code, statusLabel) => {
     if (!code) return;
     setHistory((prev) => {
       const filtered = prev.filter((item) => item.code !== code);
@@ -52,60 +70,90 @@ export default function App() {
         MAX_HISTORY
       );
     });
+  }, []);
+
+  const handleSearch = useCallback(
+    async (rawCode, { fresh = false, isRetry = false } = {}) => {
+      const target = (rawCode || '').trim();
+      if (!target) return;
+
+      if (retryTimerRef.current) {
+        clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+
+      setLoading(true);
+      setRetrying(false);
+
+      try {
+        const url = `/api/tracking/${encodeURIComponent(target)}${fresh ? '?fresh=1' : ''}`;
+        const res = await fetch(url);
+        const data = await res.json();
+        setResult(data);
+
+        const status = data.status || data.code;
+
+        if (data.ok && data.normalizedCode) {
+          updateUrlCodeParam(data.normalizedCode);
+        }
+
+        // Reintento automático 1 vez a los 3 segundos si 17TRACK está sincronizando
+        if (status === 'PENDING_SYNC' && !isRetry) {
+          setRetrying(true);
+          retryTimerRef.current = setTimeout(() => {
+            handleSearch(target, { fresh: true, isRetry: true });
+          }, 3000);
+          return;
+        }
+
+        if (data.normalizedCode) {
+          saveToHistory(
+            data.normalizedCode,
+            data.ok
+              ? data.currentStatus
+              : status === 'FALLBACK_ROUTER' || status === 'CAPTCHA_REQUIRED'
+                ? 'Formulario oficial'
+                : 'Sin datos'
+          );
+        }
+      } catch {
+        setResult({
+          ok: false,
+          status: 'NETWORK_ERROR',
+          code: 'NETWORK_ERROR',
+          rawCode: target,
+          message:
+            'No se pudo conectar con el servicio de seguimiento. Intentá nuevamente en unos segundos.',
+          officialUrl: 'https://www.correoargentino.com.ar/seguimiento-de-envios',
+        });
+      } finally {
+        setLoading(false);
+        setSelectTrigger((n) => n + 1);
+      }
+    },
+    [saveToHistory]
+  );
+
+  // Lectura automática de ?code=... al cargar la página
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const initialCode = params.get('code')?.trim();
+    if (initialCode) {
+      setQuery(initialCode);
+      handleSearch(initialCode);
+    }
+  }, [handleSearch]);
+
+  const handleQueryChange = (nextValue) => {
+    setQuery(nextValue);
+    if (!nextValue.trim()) {
+      updateUrlCodeParam(null);
+    }
   };
 
-  const handleSearch = async (rawCode, { fresh = false, isRetry = false } = {}) => {
-    const target = (rawCode || '').trim();
-    if (!target) return;
-
-    if (retryTimerRef.current) {
-      clearTimeout(retryTimerRef.current);
-      retryTimerRef.current = null;
-    }
-
-    setLoading(true);
-    setRetrying(false);
-
-    try {
-      const url = `/api/tracking/${encodeURIComponent(target)}${fresh ? '?fresh=1' : ''}`;
-      const res = await fetch(url);
-      const data = await res.json();
-      setResult(data);
-
-      const status = data.status || data.code;
-
-      // Reintento automático 1 vez a los 3 segundos si 17TRACK está sincronizando
-      if (status === 'PENDING_SYNC' && !isRetry) {
-        setRetrying(true);
-        retryTimerRef.current = setTimeout(() => {
-          handleSearch(target, { fresh: true, isRetry: true });
-        }, 3000);
-        return;
-      }
-
-      if (data.normalizedCode) {
-        saveToHistory(
-          data.normalizedCode,
-          data.ok
-            ? data.currentStatus
-            : status === 'FALLBACK_ROUTER' || status === 'CAPTCHA_REQUIRED'
-              ? 'Formulario oficial'
-              : 'Sin datos'
-        );
-      }
-    } catch {
-      setResult({
-        ok: false,
-        status: 'NETWORK_ERROR',
-        code: 'NETWORK_ERROR',
-        rawCode: target,
-        message: 'No se pudo conectar con el servicio de seguimiento. Intentá nuevamente en unos segundos.',
-        officialUrl: 'https://www.correoargentino.com.ar/seguimiento-de-envios',
-      });
-    } finally {
-      setLoading(false);
-      setSelectTrigger((n) => n + 1);
-    }
+  const handleClearInput = () => {
+    updateUrlCodeParam(null);
   };
 
   const handleSelectHistory = (code) => {
@@ -121,6 +169,14 @@ export default function App() {
       // noop
     }
   };
+
+  const handleBarcodeDetected = useCallback(
+    (code) => {
+      setQuery(code);
+      handleSearch(code);
+    },
+    [handleSearch]
+  );
 
   return (
     <div className="flex min-h-screen flex-col bg-zinc-950 text-zinc-100">
@@ -155,8 +211,10 @@ export default function App() {
         {/* Buscador protagonista */}
         <SearchBar
           value={query}
-          onChange={setQuery}
+          onChange={handleQueryChange}
           onSearch={(code) => handleSearch(code)}
+          onClearInput={handleClearInput}
+          onOpenScanner={() => setScannerOpen(true)}
           loading={loading}
           selectTrigger={selectTrigger}
         />
@@ -197,6 +255,11 @@ export default function App() {
       </footer>
 
       <QrModal open={qrOpen} onClose={() => setQrOpen(false)} />
+      <BarcodeScannerModal
+        open={scannerOpen}
+        onClose={() => setScannerOpen(false)}
+        onDetected={handleBarcodeDetected}
+      />
     </div>
   );
 }
