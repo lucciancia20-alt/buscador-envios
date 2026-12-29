@@ -9,6 +9,7 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
   const [errorMessage, setErrorMessage] = useState('');
   const [ocrLoading, setOcrLoading] = useState(false);
   const [ocrFeedback, setOcrFeedback] = useState('');
+  const [ocrDetail, setOcrDetail] = useState('');
   const scannerRef = useRef(null);
   const handledRef = useRef(false);
 
@@ -39,6 +40,7 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
     setErrorMessage('');
     setOcrLoading(false);
     setOcrFeedback('');
+    setOcrDetail('');
 
     const startCamera = async () => {
       if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
@@ -154,6 +156,7 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
 
     setOcrLoading(true);
     setOcrFeedback('');
+    setOcrDetail('');
 
     try {
       // Recorte centrado sobre el recuadro guía horizontal (86% ancho x 48% alto)
@@ -201,8 +204,10 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
         data?.error ||
           'No se pudo leer ningún código claro. Acercá un poco más la cámara e intentá de nuevo.'
       );
+      setOcrDetail(data?.detail || '');
     } catch {
       setOcrFeedback('Error de conexión al leer la imagen. Intentá nuevamente.');
+      setOcrDetail('');
     } finally {
       setOcrLoading(false);
     }
@@ -273,7 +278,14 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
         {ocrFeedback && (
           <div className="mt-3 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-            <span>{ocrFeedback}</span>
+            <div className="space-y-0.5">
+              <p>{ocrFeedback}</p>
+              {ocrDetail && (
+                <p className="font-mono text-[11px] text-amber-300/75 break-all">
+                  {ocrDetail}
+                </p>
+              )}
+            </div>
           </div>
         )}
 
