@@ -39,7 +39,7 @@ export default function RecentHistory({ items, onSelect, onClear }) {
     <section className="rounded-xl border border-zinc-800 bg-zinc-900 p-4 sm:p-5">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-          <History className="h-3.5 w-3.5 text-amber-400" />
+          <History className="h-3.5 w-3.5 text-cyan-400" />
           <span>Historial reciente ({items.length})</span>
         </div>
 
@@ -57,7 +57,7 @@ export default function RecentHistory({ items, onSelect, onClear }) {
 
           {confirmState === 'countdown' && (
             <>
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-300">
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-1 text-xs font-medium text-cyan-300">
                 Confirmar borrado en {secondsLeft}s...
               </span>
               <button
@@ -100,9 +100,9 @@ export default function RecentHistory({ items, onSelect, onClear }) {
             key={entry.code}
             type="button"
             onClick={() => onSelect(entry.code)}
-            className="group inline-flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-left transition-colors hover:border-amber-400/50 hover:bg-zinc-900"
+            className="group inline-flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-left shadow-none transition-colors hover:border-cyan-500/50 hover:bg-zinc-900"
           >
-            <span className="font-mono text-xs font-medium text-zinc-200 group-hover:text-amber-300">
+            <span className="font-mono text-xs font-medium text-zinc-200 group-hover:text-cyan-300">
               {entry.code}
             </span>
             {entry.status && (

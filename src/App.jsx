@@ -192,7 +192,7 @@ export default function App() {
         {/* Header minimalista + botón QR */}
         <header className="space-y-2">
           <div className="flex items-center justify-between gap-3">
-            <div className="inline-flex items-center gap-2 rounded-full border border-zinc-800 bg-zinc-900 px-3 py-1 text-xs font-medium text-amber-400">
+            <div className="inline-flex items-center gap-2 rounded-full border border-cyan-500/40 bg-zinc-900 px-3 py-1 text-xs font-medium text-cyan-400">
               <Package className="h-3.5 w-3.5" />
               <span>Detección automática de envíos</span>
             </div>
@@ -200,10 +200,10 @@ export default function App() {
             <button
               type="button"
               onClick={() => setQrOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-amber-400/50 hover:text-amber-300"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300 shadow-none transition-colors hover:border-cyan-400/60 hover:text-cyan-300"
               title="Generar código QR para clientes"
             >
-              <QrCode className="h-3.5 w-3.5 text-amber-400" />
+              <QrCode className="h-3.5 w-3.5 text-cyan-400" />
               <span>QR</span>
             </button>
           </div>
@@ -255,7 +255,7 @@ export default function App() {
               href="https://lc-studio-portfolio.pages.dev/"
               target="_blank"
               rel="noopener noreferrer"
-              className="text-zinc-400 transition-colors hover:text-amber-400"
+              className="text-zinc-400 transition-colors hover:text-cyan-400"
             >
               Desarrollado por LC Studio ↗
             </a>

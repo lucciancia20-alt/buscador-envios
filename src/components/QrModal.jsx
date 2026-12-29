@@ -139,7 +139,7 @@ export default function QrModal({ open, onClose }) {
       >
         <div className="mb-4 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <QrCode className="h-5 w-5 text-amber-400" />
+            <QrCode className="h-5 w-5 text-cyan-400" />
             <h2 id="qr-modal-title" className="text-base font-semibold text-zinc-100">
               Código QR del buscador
             </h2>
@@ -180,8 +180,8 @@ export default function QrModal({ open, onClose }) {
         </div>
 
         {isLocal && (
-          <div className="mt-4 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
-            <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+          <div className="mt-4 flex items-start gap-2 rounded-lg border border-cyan-500/35 bg-cyan-500/10 p-3 text-xs text-cyan-200">
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-cyan-400" />
             <span>
               Estás en entorno local; descargá el QR definitivo una vez que abras el link público en Cloudflare.
             </span>
@@ -192,7 +192,7 @@ export default function QrModal({ open, onClose }) {
           <button
             type="button"
             onClick={handleDownloadPrintablePng}
-            className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition-colors hover:bg-amber-300"
+            className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-cyan-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 shadow-none transition-colors hover:bg-cyan-400"
           >
             <Download className="h-4 w-4" />
             <span>Descargar PNG</span>

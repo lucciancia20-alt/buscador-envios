@@ -60,7 +60,7 @@ export function translateTrackingStatus(data) {
   ) {
     return {
       step: 3,
-      tone: 'amber',
+      tone: 'cyan',
       isAlert: true,
       shortLabel: 'Intento de entrega',
       plainExplanation:
@@ -140,7 +140,7 @@ export function translateTrackingStatus(data) {
   ) {
     return {
       step: 1,
-      tone: 'amber',
+      tone: 'cyan',
       isAlert: false,
       shortLabel: 'Ingresado al correo',
       plainExplanation:

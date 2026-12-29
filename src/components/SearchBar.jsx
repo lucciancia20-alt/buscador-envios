@@ -100,7 +100,7 @@ export default function SearchBar({
   return (
     <div className="w-full">
       <form onSubmit={handleSubmit} className="relative">
-        <div className="flex flex-col gap-2 rounded-xl border border-zinc-800 bg-zinc-900 p-2 transition-colors focus-within:border-amber-400/70 sm:flex-row sm:items-center sm:gap-2">
+        <div className="flex flex-col gap-2 rounded-xl border border-zinc-800 bg-zinc-900 p-2 transition-colors focus-within:border-cyan-500/60 sm:flex-row sm:items-center sm:gap-2">
           {/* Fila superior en mobile / lado izquierdo en desktop: Input + limpiar */}
           <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
             <div className="hidden pl-2.5 text-zinc-500 sm:block">
@@ -155,7 +155,7 @@ export default function SearchBar({
             <button
               type="submit"
               disabled={loading || galleryLoading || !value.trim()}
-              className={`order-1 inline-flex h-11 flex-1 shrink-0 items-center justify-center gap-2 rounded-lg bg-amber-400 px-4 text-sm font-semibold text-zinc-950 transition-colors hover:bg-amber-300 disabled:cursor-not-allowed sm:order-3 sm:h-auto sm:flex-none sm:py-2.5 ${
+              className={`order-1 inline-flex h-11 flex-1 shrink-0 items-center justify-center gap-2 rounded-lg bg-cyan-500 px-4 text-sm font-semibold text-zinc-950 shadow-none transition-colors hover:bg-cyan-400 disabled:cursor-not-allowed sm:order-3 sm:h-auto sm:flex-none sm:py-2.5 ${
                 loading || galleryLoading ? 'disabled:opacity-75' : 'disabled:opacity-95'
               }`}
             >
@@ -176,7 +176,7 @@ export default function SearchBar({
               type="button"
               onClick={onOpenScanner}
               disabled={loading || galleryLoading}
-              className="order-2 inline-flex h-11 w-12 shrink-0 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-300 transition-colors hover:border-amber-400/50 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-40 sm:order-1 sm:h-auto sm:w-auto sm:p-2.5"
+              className="order-2 inline-flex h-11 w-12 shrink-0 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-300 shadow-none transition-colors hover:border-cyan-500/50 hover:text-cyan-300 disabled:cursor-not-allowed disabled:opacity-40 sm:order-1 sm:h-auto sm:w-auto sm:p-2.5"
               title="Escanear código de barras con la cámara"
               aria-label="Escanear código de barras con la cámara"
             >
@@ -192,12 +192,12 @@ export default function SearchBar({
                 }
               }}
               disabled={loading || galleryLoading}
-              className="order-3 inline-flex h-11 w-12 shrink-0 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-300 transition-colors hover:border-amber-400/50 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-40 sm:order-2 sm:h-auto sm:w-auto sm:p-2.5"
+              className="order-3 inline-flex h-11 w-12 shrink-0 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-300 shadow-none transition-colors hover:border-cyan-500/50 hover:text-cyan-300 disabled:cursor-not-allowed disabled:opacity-40 sm:order-2 sm:h-auto sm:w-auto sm:p-2.5"
               title="Subir foto de galería"
               aria-label="Subir foto de galería"
             >
               {galleryLoading ? (
-                <Loader2 className="h-4 w-4 animate-spin text-amber-400" />
+                <Loader2 className="h-4 w-4 animate-spin text-cyan-400" />
               ) : (
                 <ImagePlus className="h-4 w-4" />
               )}
@@ -209,13 +209,13 @@ export default function SearchBar({
       {/* Detección en vivo / estado OCR de galería */}
       <div className="mt-3 min-h-[28px]">
         {galleryLoading ? (
-          <div className="inline-flex items-center gap-2 rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-1.5 text-xs text-amber-200">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-400" />
+          <div className="inline-flex items-center gap-2 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-3 py-1.5 text-xs text-cyan-200">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-400" />
             <span>Leyendo código de la foto...</span>
           </div>
         ) : galleryError ? (
-          <div className="inline-flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200">
-            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+          <div className="inline-flex items-start gap-2 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-3 py-1.5 text-xs text-cyan-200">
+            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-cyan-400" />
             <span>{galleryError}</span>
           </div>
         ) : preview ? (
@@ -227,7 +227,7 @@ export default function SearchBar({
             }`}
           >
             {preview.valid ? (
-              <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
             ) : (
               <AlertCircle className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
             )}
@@ -236,7 +236,7 @@ export default function SearchBar({
               <>
                 <span className="text-zinc-600">·</span>
                 <span className="text-zinc-400">Normalizado:</span>
-                <code className="rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 font-mono text-amber-300">
+                <code className="rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 font-mono text-cyan-300">
                   {preview.normalizedCode}
                 </code>
               </>
@@ -251,7 +251,7 @@ export default function SearchBar({
                 onChange('TEST123456789AR');
                 onSearch('TEST123456789AR');
               }}
-              className="font-mono text-amber-400/90 underline decoration-amber-400/40 underline-offset-2 hover:text-amber-300"
+              className="font-mono text-cyan-400/90 underline decoration-cyan-400/40 underline-offset-2 hover:text-cyan-300"
             >
               TEST123456789AR
             </button>{' '}

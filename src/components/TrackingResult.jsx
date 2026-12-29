@@ -28,13 +28,13 @@ const TONE_STYLES = {
     card: 'border-emerald-500/25 bg-emerald-500/5 text-emerald-100',
     icon: 'text-emerald-400',
   },
-  amber: {
-    badge: 'border-amber-400/40 bg-amber-400/10 text-amber-300',
-    stepActive: 'border-amber-400 bg-amber-400 text-zinc-950',
-    stepDone: 'border-amber-400/60 bg-amber-400/20 text-amber-300',
-    lineDone: 'bg-amber-400/60',
-    card: 'border-amber-500/25 bg-amber-500/5 text-amber-100',
-    icon: 'text-amber-400',
+  cyan: {
+    badge: 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300',
+    stepActive: 'border-cyan-500 bg-cyan-500 text-zinc-950',
+    stepDone: 'border-cyan-500/60 bg-cyan-500/20 text-cyan-300',
+    lineDone: 'bg-cyan-500/60',
+    card: 'border-cyan-500/25 bg-cyan-500/5 text-cyan-100',
+    icon: 'text-cyan-400',
   },
   sky: {
     badge: 'border-sky-400/40 bg-sky-400/10 text-sky-300',
@@ -54,7 +54,7 @@ const TONE_STYLES = {
   },
   neutral: {
     badge: 'border-zinc-700 bg-zinc-800/80 text-zinc-200',
-    stepActive: 'border-amber-400 bg-amber-400 text-zinc-950',
+    stepActive: 'border-cyan-500 bg-cyan-500 text-zinc-950',
     stepDone: 'border-zinc-600 bg-zinc-800 text-zinc-200',
     lineDone: 'bg-zinc-600',
     card: 'border-zinc-800 bg-zinc-950 text-zinc-200',
@@ -122,9 +122,9 @@ export default function TrackingResult({ data, onRefresh, loading, retrying }) {
   // Sincronización en curso (17TRACK recién registrado)
   if (status === 'PENDING_SYNC') {
     return (
-      <section className="rounded-xl border border-amber-500/30 bg-zinc-900 p-6">
+      <section className="rounded-xl border border-cyan-500/35 bg-zinc-900 p-6">
         <div className="flex items-start gap-4">
-          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-amber-400">
+          <div className="rounded-lg border border-cyan-500/35 bg-cyan-500/10 p-2.5 text-cyan-400">
             <Loader2 className="h-5 w-5 animate-spin" />
           </div>
           <div className="flex-1 space-y-2">
@@ -137,7 +137,7 @@ export default function TrackingResult({ data, onRefresh, loading, retrying }) {
                 : data.message || 'El proveedor está obteniendo los últimos movimientos.'}
             </p>
             {codeToCopy && (
-              <code className="inline-block rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5 font-mono text-xs text-amber-300">
+              <code className="inline-block rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5 font-mono text-xs text-cyan-300">
                 {codeToCopy}
               </code>
             )}
@@ -152,9 +152,9 @@ export default function TrackingResult({ data, onRefresh, loading, retrying }) {
     const showS10Parts = Boolean(data.isS10 && data.prefix && data.digits);
 
     return (
-      <section className="rounded-xl border border-amber-500/40 bg-zinc-900 p-6">
+      <section className="rounded-xl border border-cyan-500/40 bg-zinc-900 p-6">
         <div className="flex items-start gap-4">
-          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-amber-400">
+          <div className="rounded-lg border border-cyan-500/35 bg-cyan-500/10 p-2.5 text-cyan-400">
             <ShieldAlert className="h-6 w-6" />
           </div>
           <div className="flex-1 space-y-3.5">
@@ -172,7 +172,7 @@ export default function TrackingResult({ data, onRefresh, loading, retrying }) {
               <div className="flex flex-wrap items-center gap-2">
                 <div className="inline-flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs">
                   <span className="text-zinc-500">Código:</span>
-                  <code className="font-mono text-sm text-amber-300">{codeToCopy}</code>
+                  <code className="font-mono text-sm text-cyan-300">{codeToCopy}</code>
                 </div>
 
                 {showS10Parts && (
@@ -205,7 +205,7 @@ export default function TrackingResult({ data, onRefresh, loading, retrying }) {
                 href={data.officialUrl || 'https://www.correoargentino.com.ar/seguimiento-de-envios'}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 rounded-lg bg-amber-400 px-4 py-2 text-sm font-semibold text-zinc-950 transition-colors hover:bg-amber-300"
+                className="inline-flex items-center gap-2 rounded-lg bg-cyan-500 px-4 py-2 text-sm font-semibold text-zinc-950 shadow-none transition-colors hover:bg-cyan-400"
               >
                 <span>Abrir formulario oficial</span>
                 <ExternalLink className="h-4 w-4" />
@@ -243,7 +243,7 @@ export default function TrackingResult({ data, onRefresh, loading, retrying }) {
         <div className="flex items-start gap-4">
           <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-zinc-400">
             {isInvalid ? (
-              <AlertTriangle className="h-5 w-5 text-amber-400" />
+              <AlertTriangle className="h-5 w-5 text-cyan-400" />
             ) : (
               <PackageSearch className="h-5 w-5 text-zinc-400" />
             )}
@@ -254,7 +254,7 @@ export default function TrackingResult({ data, onRefresh, loading, retrying }) {
                 {isInvalid ? 'Código no válido' : 'Sin movimientos encontrados'}
               </h2>
               {codeToCopy && (
-                <code className="rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5 font-mono text-xs text-amber-300">
+                <code className="rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5 font-mono text-xs text-cyan-300">
                   {codeToCopy}
                 </code>
               )}
@@ -377,7 +377,7 @@ export default function TrackingResult({ data, onRefresh, loading, retrying }) {
 
               {data.associatedPiece &&
                 data.associatedPiece.replace(/-/g, '') !== data.normalizedCode && (
-                  <span className="rounded-md border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 font-mono text-[11px] text-amber-300">
+                  <span className="rounded-md border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 font-mono text-[11px] text-cyan-300">
                     Pieza: {data.associatedPiece}
                   </span>
                 )}
@@ -391,7 +391,7 @@ export default function TrackingResult({ data, onRefresh, loading, retrying }) {
 
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-zinc-400">
               <span className="inline-flex items-center gap-1.5">
-                <Tag className="h-3.5 w-3.5 text-amber-400" />
+                <Tag className="h-3.5 w-3.5 text-cyan-400" />
                 <span>{resolvedPieceType}</span>
               </span>
               <span className="inline-flex items-center gap-1.5">
@@ -504,7 +504,7 @@ export default function TrackingResult({ data, onRefresh, loading, retrying }) {
                 <span
                   className={`absolute -left-[29px] top-1.5 h-2.5 w-2.5 rounded-full border ${
                     isFirst
-                      ? 'border-amber-300 bg-amber-400 ring-4 ring-amber-400/15'
+                      ? 'border-cyan-400 bg-cyan-500 ring-4 ring-cyan-500/15'
                       : 'border-zinc-700 bg-zinc-900'
                   }`}
                 />

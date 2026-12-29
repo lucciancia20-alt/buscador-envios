@@ -290,7 +290,7 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
       >
         <div className="mb-3 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Camera className="h-5 w-5 text-amber-400" />
+            <Camera className="h-5 w-5 text-cyan-400" />
             <h2 id="scanner-modal-title" className="text-base font-semibold text-zinc-100">
               Escanear etiqueta postal
             </h2>
@@ -318,7 +318,7 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
 
           {status === 'starting' && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-zinc-950/90 text-xs text-zinc-400">
-              <Loader2 className="h-6 w-6 animate-spin text-amber-400" />
+              <Loader2 className="h-6 w-6 animate-spin text-cyan-400" />
               <span>Iniciando cámara...</span>
             </div>
           )}
@@ -333,15 +333,15 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
 
           {status === 'error' && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-zinc-950 p-6 text-center">
-              <AlertCircle className="h-8 w-8 text-amber-400" />
+              <AlertCircle className="h-8 w-8 text-cyan-400" />
               <p className="text-sm text-zinc-300">{errorMessage}</p>
             </div>
           )}
         </div>
 
         {ocrFeedback && (
-          <div className="mt-3 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+          <div className="mt-3 flex items-start gap-2 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-3 py-2 text-xs text-cyan-200">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-cyan-400" />
             <p>{ocrFeedback}</p>
           </div>
         )}
@@ -351,7 +351,7 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
             type="button"
             onClick={handleReadTextOcr}
             disabled={status !== 'ready' || ocrLoading}
-            className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition-colors hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-cyan-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 shadow-none transition-colors hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {ocrLoading ? (
               <>
