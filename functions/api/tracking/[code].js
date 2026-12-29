@@ -5,21 +5,48 @@ const CORREO_ARGENTINO_CARRIER = 10031;
 const REQUEST_TIMEOUT_MS = 14000;
 const CACHE_TTL_SECONDS = 600; // 10 minutos
 
-const PREFIX_LABELS = {
+const NATIONAL_PREFIX_MAP = {
+  HC: 'Paquete Certificado (Paq.Ar / Mercado Libre)',
+  HE: 'Paquete Expreso (Paq.Ar)',
+  SD: 'Paquete Certificado',
+  CP: 'Encomienda Clásica',
+  EP: 'Encomienda Prioritaria',
+  PC: 'Encomienda Nacional',
+  CM: 'Encomienda Nacional',
+  CU: 'Carta Certificada',
+  CC: 'Carta Certificada',
+  EC: 'Carta Expreso',
+  EU: 'Carta Expreso',
+  EE: 'Carta Expreso / EMS',
   CD: 'Carta Documento',
-  MD: 'Carta Documento / Mandamiento',
-  TC: 'Telegrama Colacionado',
-  TN: 'Telegrama Nacional',
-  HC: 'Carta Certificada / Express',
-  HE: 'Envío Expreso Nacional',
-  XU: 'Paquete / Encomienda Nacional',
-  CP: 'Encomienda Postal (CP)',
-  RD: 'Carta Certificada (RD)',
-  RR: 'Carta Certificada / Registrada (RR)',
-  SR: 'Envío Registrado (SR)',
-  SD: 'Servicio Documental (SD)',
-  CL: 'Encomienda Clásica (CL)',
+  HD: 'Carta Documento',
+  TC: 'Tarjeta de Crédito / DNI',
+  SP: 'Envío Simple Internacional',
 };
+
+const NATIONAL_FALLBACK_LABEL = 'Envío Nacional Registrado';
+
+const INTERNATIONAL_UPU_FIRST_LETTER_MAP = {
+  C: 'Encomienda Internacional',
+  E: 'EMS / Expreso Internacional',
+  H: 'Paquetería E-commerce Internacional',
+  L: 'Pequeño Paquete Internacional (con seguimiento)',
+  R: 'Certificado Internacional',
+  U: 'Envío Ordinario Internacional (sin seguimiento en destino)',
+  S: 'Envío Postal Internacional',
+  P: 'Envío Postal Internacional',
+};
+
+function getNationalPieceType(prefix) {
+  return NATIONAL_PREFIX_MAP[prefix] || NATIONAL_FALLBACK_LABEL;
+}
+
+function getInternationalPieceType(prefix, country) {
+  const firstLetter = String(prefix || '').charAt(0);
+  const baseLabel =
+    INTERNATIONAL_UPU_FIRST_LETTER_MAP[firstLetter] || 'Envío Postal Internacional';
+  return country ? `${baseLabel} (Origen: ${country})` : baseLabel;
+}
 
 const CIRCUIT_LABELS = {
   ondnc: 'Nacional — Correspondencia (ONDNC)',
@@ -111,7 +138,7 @@ function parseTrackingCode(rawInput) {
       prefix,
       digits,
       country: 'AR',
-      pieceType: PREFIX_LABELS[prefix] || `Pieza Nacional (${prefix})`,
+      pieceType: getNationalPieceType(prefix),
       circuits: ['ondnc', 'ondnp', 'ondi'],
       officialUrl: OFFICIAL_FORM_URLS.ondnc,
     };
@@ -134,7 +161,7 @@ function parseTrackingCode(rawInput) {
       prefix,
       digits,
       country: 'AR',
-      pieceType: PREFIX_LABELS[prefix] || `Pieza Nacional (${prefix})`,
+      pieceType: getNationalPieceType(prefix),
       circuits: ['ondnc', 'ondnp', 'ondi'],
       officialUrl: OFFICIAL_FORM_URLS.ondnc,
     };
@@ -156,7 +183,7 @@ function parseTrackingCode(rawInput) {
       prefix,
       digits,
       country,
-      pieceType: PREFIX_LABELS[prefix] || `Envío Internacional (${prefix})`,
+      pieceType: getInternationalPieceType(prefix, country),
       circuits: ['oidn'],
       officialUrl: OFFICIAL_FORM_URLS.oidn,
     };

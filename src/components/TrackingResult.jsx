@@ -17,6 +17,7 @@ import {
   Info,
 } from 'lucide-react';
 import { PROGRESS_STEPS, translateTrackingStatus } from '../utils/statusTranslator';
+import { classifyTrackingPiece } from '../utils/prefixMap';
 
 const TONE_STYLES = {
   emerald: {
@@ -287,6 +288,7 @@ export default function TrackingResult({ data, onRefresh, loading, retrying }) {
 
   // Resultado exitoso con movimientos
   const summary = translateTrackingStatus(data);
+  const resolvedPieceType = classifyTrackingPiece(data.normalizedCode) || data.pieceType;
   const toneStyle = TONE_STYLES[summary.tone] || TONE_STYLES.neutral;
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const whatsappUrl = buildWhatsAppShareUrl(data, summary, origin);
@@ -343,7 +345,7 @@ export default function TrackingResult({ data, onRefresh, loading, retrying }) {
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-zinc-400">
               <span className="inline-flex items-center gap-1.5">
                 <Tag className="h-3.5 w-3.5 text-amber-400" />
-                <span>{data.pieceType}</span>
+                <span>{resolvedPieceType}</span>
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <Layers className="h-3.5 w-3.5 text-zinc-500" />

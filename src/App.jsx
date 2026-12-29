@@ -205,7 +205,8 @@ export default function App() {
           </h1>
           <div className="space-y-0.5 text-sm leading-relaxed text-zinc-400 text-balance sm:text-base">
             <p>
-              Pegá o escaneá cualquier código nacional, internacional, Paq.Ar, E-commerce o Mercado Libre.
+              Pegá o escaneá cualquier código nacional, internacional, Paq.Ar,{' '}
+              <span className="whitespace-nowrap">E&#8209;commerce</span> o Mercado Libre.
             </p>
             <p>Normaliza el formato y consulta los circuitos automáticamente.</p>
           </div>
