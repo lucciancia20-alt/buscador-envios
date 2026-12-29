@@ -3,7 +3,8 @@ const WS_FACADE_URL = `${BASE_URL}/sites/all/modules/custom/ca_forms/api/wsFacad
 const TRACK17_BASE = 'https://api.17track.net/track/v2.2';
 const CORREO_ARGENTINO_CARRIER = 10031;
 const REQUEST_TIMEOUT_MS = 14000;
-const CACHE_TTL_SECONDS = 600; // 10 minutos
+const CACHE_TTL_SECONDS = 300; // 5 minutos para respuestas con movimientos
+const NOT_FOUND_CACHE_TTL_SECONDS = 60; // 1 minuto para "sin movimientos"
 
 const NATIONAL_PREFIX_MAP = {
   HC: 'Paquete Certificado (Paq.Ar / Mercado Libre)',
@@ -744,7 +745,8 @@ function buildTestTrackingResponse(parsed) {
 export async function onRequestGet(context) {
   const rawCode = decodeURIComponent(context.params?.code || '');
   const reqUrl = new URL(context.request.url);
-  const bypassCache = reqUrl.searchParams.get('fresh') === '1';
+  const bypassCache =
+    reqUrl.searchParams.get('refresh') === '1' || reqUrl.searchParams.get('fresh') === '1';
 
   if (!rawCode || rawCode.length > 60) {
     return Response.json(
@@ -780,22 +782,27 @@ export async function onRequestGet(context) {
     });
   }
 
-  // Caché nativa de Cloudflare Edge (TTL 10 minutos por código normalizado)
-  const cache = caches.default;
-  const cacheKeyUrl = new URL(reqUrl.origin);
-  cacheKeyUrl.pathname = `/__tracking_cache/${parsed.normalizedCode}`;
-  const cacheKey = new Request(cacheKeyUrl.toString(), { method: 'GET' });
+  // Caché nativa de Cloudflare Edge (TTL 5 min para resultados con movimientos, 1 min para NOT_FOUND)
+  const cache = typeof caches !== 'undefined' ? caches.default : null;
+  const cacheKey = new Request(
+    `https://cache.buscador-envios.local/tracking/${encodeURIComponent(parsed.normalizedCode)}`,
+    { method: 'GET' }
+  );
 
   if (!bypassCache && cache) {
     const cachedResp = await cache.match(cacheKey);
     if (cachedResp) {
       const cachedData = await cachedResp.json();
+      const ttl =
+        cachedData?.ok && Array.isArray(cachedData?.movements) && cachedData.movements.length > 0
+          ? CACHE_TTL_SECONDS
+          : NOT_FOUND_CACHE_TTL_SECONDS;
       return Response.json(
         { ...cachedData, cached: true },
         {
           headers: {
-            'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}`,
-            'X-Tracking-Cache': 'HIT',
+            'Cache-Control': `public, max-age=${ttl}`,
+            'X-Cache': 'HIT',
           },
         }
       );
@@ -851,17 +858,26 @@ export async function onRequestGet(context) {
     }
   }
 
+  const hasMovements =
+    Boolean(finalPayload.ok) &&
+    Array.isArray(finalPayload.movements) &&
+    finalPayload.movements.length > 0;
+  const isNotFound = finalPayload.status === 'NOT_FOUND';
+  const cacheTtl = hasMovements
+    ? CACHE_TTL_SECONDS
+    : isNotFound
+      ? NOT_FOUND_CACHE_TTL_SECONDS
+      : 0;
+
   const response = Response.json(finalPayload, {
+    status: 200,
     headers: {
-      'Cache-Control':
-        finalPayload.ok || finalPayload.status === 'NOT_FOUND'
-          ? `public, max-age=${CACHE_TTL_SECONDS}`
-          : 'no-store',
-      'X-Tracking-Cache': 'MISS',
+      'Cache-Control': cacheTtl > 0 ? `public, max-age=${cacheTtl}` : 'no-store',
+      'X-Cache': 'MISS',
     },
   });
 
-  if (cache && (finalPayload.ok || finalPayload.status === 'NOT_FOUND')) {
+  if (cache && response.status === 200 && cacheTtl > 0) {
     context.waitUntil(cache.put(cacheKey, response.clone()));
   }
 

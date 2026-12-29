@@ -384,7 +384,7 @@ export default function TrackingResult({ data, onRefresh, loading, retrying }) {
 
               {data.cached && (
                 <span className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-[11px] text-zinc-400">
-                  Caché (10 min)
+                  Caché (5 min)
                 </span>
               )}
             </div>

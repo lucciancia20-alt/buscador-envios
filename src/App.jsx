@@ -86,7 +86,7 @@ export default function App() {
       setRetrying(false);
 
       try {
-        const url = `/api/tracking/${encodeURIComponent(target)}${fresh ? '?fresh=1' : ''}`;
+        const url = `/api/tracking/${encodeURIComponent(target)}${fresh ? '?refresh=1' : ''}`;
         const res = await fetch(url);
         const data = await res.json();
         setResult(data);
