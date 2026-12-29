@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Camera, X, AlertCircle, Loader2, ScanText } from 'lucide-react';
 
 const SCANNER_ELEMENT_ID = 'barcode-camera-reader';
-const MAX_CAPTURE_WIDTH = 1024;
+const MAX_CAPTURE_WIDTH = 900;
 
 export default function BarcodeScannerModal({ open, onClose, onDetected }) {
   const [status, setStatus] = useState('starting'); // starting | ready | error
@@ -159,13 +159,29 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
     setOcrDetail('');
 
     try {
-      // Recorte centrado sobre el recuadro guía horizontal (86% ancho x 48% alto)
+      // Recorte preciso a la región central correspondiente al recuadro blanco guía + 10% de margen
       const vw = video.videoWidth;
       const vh = video.videoHeight;
-      const cropW = Math.round(vw * 0.86);
-      const cropH = Math.round(vh * 0.48);
-      const cropX = Math.round((vw - cropW) / 2);
-      const cropY = Math.round((vh - cropH) / 2);
+      const videoRect = video.getBoundingClientRect();
+
+      let cropW;
+      let cropH;
+
+      if (videoRect.width > 0 && videoRect.height > 0) {
+        const boxCssW = Math.max(Math.min(Math.floor(videoRect.width * 0.86), 340), 180);
+        const boxCssH = Math.max(Math.min(Math.floor(videoRect.height * 0.42), 140), 90);
+        const marginFactor = 1.1; // ~10% margen de seguridad
+        const ratioW = Math.min(1, (boxCssW * marginFactor) / videoRect.width);
+        const ratioH = Math.min(1, (boxCssH * marginFactor) / videoRect.height);
+        cropW = Math.round(vw * ratioW);
+        cropH = Math.round(vh * ratioH);
+      } else {
+        cropW = Math.round(vw * 0.85);
+        cropH = Math.round(vh * 0.46);
+      }
+
+      const cropX = Math.max(0, Math.round((vw - cropW) / 2));
+      const cropY = Math.max(0, Math.round((vh - cropH) / 2));
 
       const scale = Math.min(1, MAX_CAPTURE_WIDTH / cropW);
       const outW = Math.max(1, Math.round(cropW * scale));
@@ -177,7 +193,7 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
       const ctx = canvas.getContext('2d');
       ctx.drawImage(video, cropX, cropY, cropW, cropH, 0, 0, outW, outH);
 
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
       const imageBase64 = dataUrl.split(',')[1] || '';
 
       const response = await fetch('/api/ocr', {
