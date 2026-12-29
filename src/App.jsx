@@ -203,9 +203,12 @@ export default function App() {
           <h1 className="text-2xl font-bold tracking-tight text-zinc-100 sm:text-3xl">
             Buscador Unificado de Envíos
           </h1>
-          <p className="text-sm text-zinc-400">
-            Pegá o escaneá cualquier código nacional, internacional o Paq.Ar / Mercado Libre. Normaliza el formato y consulta los circuitos automáticamente.
-          </p>
+          <div className="space-y-0.5 text-sm leading-relaxed text-zinc-400 text-balance sm:text-base">
+            <p>
+              Pegá o escaneá cualquier código nacional, internacional, Paq.Ar, E-commerce o Mercado Libre.
+            </p>
+            <p>Normaliza el formato y consulta los circuitos automáticamente.</p>
+          </div>
         </header>
 
         {/* Buscador protagonista */}
