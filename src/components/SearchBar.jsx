@@ -100,103 +100,109 @@ export default function SearchBar({
   return (
     <div className="w-full">
       <form onSubmit={handleSubmit} className="relative">
-        <div className="flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 p-2 transition-colors focus-within:border-amber-400/70 sm:gap-2">
-          <div className="hidden pl-2.5 text-zinc-500 sm:block">
-            <ScanBarcode className="h-5 w-5" aria-hidden="true" />
+        <div className="flex flex-col gap-2 rounded-xl border border-zinc-800 bg-zinc-900 p-2 transition-colors focus-within:border-amber-400/70 sm:flex-row sm:items-center sm:gap-2">
+          {/* Fila superior en mobile / lado izquierdo en desktop: Input + limpiar */}
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
+            <div className="hidden pl-2.5 text-zinc-500 sm:block">
+              <ScanBarcode className="h-5 w-5" aria-hidden="true" />
+            </div>
+
+            <input
+              ref={inputRef}
+              type="text"
+              autoFocus
+              spellCheck={false}
+              autoComplete="off"
+              value={value}
+              onChange={(e) => {
+                if (galleryError) setGalleryError('');
+                onChange(e.target.value);
+              }}
+              placeholder={isDesktop ? DESKTOP_PLACEHOLDER : MOBILE_PLACEHOLDER}
+              className="w-full min-w-0 bg-transparent px-2 py-2.5 font-mono text-base tracking-wide text-zinc-100 placeholder:font-sans placeholder:tracking-normal placeholder:text-white/35 focus:outline-none sm:px-0 sm:text-lg"
+              aria-label="Código de seguimiento de envío"
+            />
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleGalleryFileChange}
+              className="hidden"
+              aria-label="Subir foto de galería"
+            />
+
+            {value && !loading && !galleryLoading && (
+              <button
+                type="button"
+                onClick={() => {
+                  setGalleryError('');
+                  onChange('');
+                  onClearInput?.();
+                  inputRef.current?.focus();
+                }}
+                className="shrink-0 rounded-lg p-2 text-zinc-500 transition-colors hover:bg-zinc-800 hover:text-zinc-200"
+                title="Limpiar campo"
+                aria-label="Limpiar campo"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
           </div>
 
-          <input
-            ref={inputRef}
-            type="text"
-            autoFocus
-            spellCheck={false}
-            autoComplete="off"
-            value={value}
-            onChange={(e) => {
-              if (galleryError) setGalleryError('');
-              onChange(e.target.value);
-            }}
-            placeholder={isDesktop ? DESKTOP_PLACEHOLDER : MOBILE_PLACEHOLDER}
-            className="w-full min-w-0 bg-transparent px-1.5 py-2.5 font-mono text-sm tracking-wide text-zinc-100 placeholder:font-sans placeholder:tracking-normal placeholder:text-white/35 focus:outline-none sm:px-0 sm:text-lg"
-            aria-label="Código de seguimiento de envío"
-          />
+          {/* Fila inferior en mobile (Buscar + Cámara + Galería) / extremo derecho en desktop (Cámara + Galería + Buscar) */}
+          <div className="flex items-center gap-2 sm:shrink-0">
+            <button
+              type="submit"
+              disabled={loading || galleryLoading || !value.trim()}
+              className={`order-1 inline-flex h-11 flex-1 shrink-0 items-center justify-center gap-2 rounded-lg bg-amber-400 px-4 text-sm font-semibold text-zinc-950 transition-colors hover:bg-amber-300 disabled:cursor-not-allowed sm:order-3 sm:h-auto sm:flex-none sm:py-2.5 ${
+                loading || galleryLoading ? 'disabled:opacity-75' : 'disabled:opacity-95'
+              }`}
+            >
+              {loading ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Buscando</span>
+                </>
+              ) : (
+                <>
+                  <Search className="h-4 w-4" />
+                  <span>Buscar</span>
+                </>
+              )}
+            </button>
 
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            onChange={handleGalleryFileChange}
-            className="hidden"
-            aria-label="Subir foto de galería"
-          />
+            <button
+              type="button"
+              onClick={onOpenScanner}
+              disabled={loading || galleryLoading}
+              className="order-2 inline-flex h-11 w-12 shrink-0 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-300 transition-colors hover:border-amber-400/50 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-40 sm:order-1 sm:h-auto sm:w-auto sm:p-2.5"
+              title="Escanear código de barras con la cámara"
+              aria-label="Escanear código de barras con la cámara"
+            >
+              <Camera className="h-4 w-4" />
+            </button>
 
-          {value && !loading && !galleryLoading && (
             <button
               type="button"
               onClick={() => {
-                setGalleryError('');
-                onChange('');
-                onClearInput?.();
-                inputRef.current?.focus();
+                if (!galleryLoading && !loading) {
+                  setGalleryError('');
+                  fileInputRef.current?.click();
+                }
               }}
-              className="rounded-lg p-1.5 text-zinc-500 transition-colors hover:bg-zinc-800 hover:text-zinc-200 sm:p-2"
-              title="Limpiar campo"
-              aria-label="Limpiar campo"
+              disabled={loading || galleryLoading}
+              className="order-3 inline-flex h-11 w-12 shrink-0 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-300 transition-colors hover:border-amber-400/50 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-40 sm:order-2 sm:h-auto sm:w-auto sm:p-2.5"
+              title="Subir foto de galería"
+              aria-label="Subir foto de galería"
             >
-              <X className="h-4 w-4" />
+              {galleryLoading ? (
+                <Loader2 className="h-4 w-4 animate-spin text-amber-400" />
+              ) : (
+                <ImagePlus className="h-4 w-4" />
+              )}
             </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => {
-              if (!galleryLoading && !loading) {
-                setGalleryError('');
-                fileInputRef.current?.click();
-              }
-            }}
-            disabled={loading || galleryLoading}
-            className="inline-flex shrink-0 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 p-2 text-zinc-300 transition-colors hover:border-amber-400/50 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-40 sm:p-2.5"
-            title="Subir foto de galería"
-            aria-label="Subir foto de galería"
-          >
-            {galleryLoading ? (
-              <Loader2 className="h-4 w-4 animate-spin text-amber-400" />
-            ) : (
-              <ImagePlus className="h-4 w-4" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenScanner}
-            disabled={loading || galleryLoading}
-            className="inline-flex shrink-0 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 p-2 text-zinc-300 transition-colors hover:border-amber-400/50 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-40 sm:p-2.5"
-            title="Escanear código de barras con la cámara"
-            aria-label="Escanear código de barras con la cámara"
-          >
-            <Camera className="h-4 w-4" />
-          </button>
-
-          <button
-            type="submit"
-            disabled={loading || galleryLoading || !value.trim()}
-            className={`inline-flex shrink-0 items-center gap-2 rounded-lg bg-amber-400 px-3 py-2.5 text-sm font-semibold text-zinc-950 transition-colors hover:bg-amber-300 disabled:cursor-not-allowed sm:px-4 ${
-              loading || galleryLoading ? 'disabled:opacity-75' : 'disabled:opacity-95'
-            }`}
-          >
-            {loading ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span className="hidden sm:inline">Buscando</span>
-              </>
-            ) : (
-              <>
-                <Search className="h-4 w-4" />
-                <span>Buscar</span>
-              </>
-            )}
-          </button>
+          </div>
         </div>
       </form>
 
