@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Camera, X, AlertCircle, Loader2, ScanText } from 'lucide-react';
+import { extractTrackingCode } from '../utils/trackingPreview';
 
 const SCANNER_ELEMENT_ID = 'barcode-camera-reader';
 const MAX_CAPTURE_WIDTH = 900;
@@ -84,12 +85,12 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
           },
           async (decodedText) => {
             if (handledRef.current || cancelled) return;
-            const cleaned = (decodedText || '').trim();
-            if (cleaned.length < 5) return;
+            const extracted = extractTrackingCode(decodedText || '');
+            if (!extracted) return;
 
             handledRef.current = true;
             await stopScannerSafely();
-            onDetected(cleaned);
+            onDetected(extracted);
             onClose();
           },
           () => {
@@ -209,9 +210,10 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
 
       if (data?.ok && data?.code) {
         if (handledRef.current) return;
+        const normalizedCode = extractTrackingCode(data.code) || data.code;
         handledRef.current = true;
         await stopScannerSafely();
-        onDetected(data.code);
+        onDetected(normalizedCode);
         onClose();
         return;
       }

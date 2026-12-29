@@ -42,13 +42,15 @@ let cachedGeminiList = { models: [], expiresAt: 0 };
 const OCR_PROMPT = `Sos un lector OCR especializado en etiquetas y anotaciones manuscritas de envíos postales de Correo Argentino y paquetería en Argentina.
 Tu ÚNICA tarea es extraer el código de seguimiento postal visible en la imagen.
 
-Formatos válidos frecuentes:
-- Estándar postal S10: 2 letras + 5 a 9 números + 2 letras de país (ej. HC606372094AR, TN123456789AR, CD12345AR, RR123456789CN) o 2 letras + 5 a 9 números sin "AR".
-- Paq.Ar / E-commerce / Mercado Libre: códigos alfanuméricos o numéricos de 12 a 25 caracteres (ej. 19781708E237CT0001).
+Formatos válidos frecuentes y orden de PRIORIDAD:
+1. PRIORIDAD 1 — Estándar postal S10: 2 letras + 9 números + 2 letras de país (ej. HC606372094AR, TN123456789AR, RR123456789CN) o nacional corto (2 letras + 5 a 9 números con o sin "AR", ej. CD12345AR).
+   - En etiquetas Paq.Ar suele aparecer abajo precedido por el rótulo impreso "T&T" (ej. "T&T HC606372094AR"). Devolvé SIEMPRE ese código S10 SIN el rótulo "T&T" (ej. "HC606372094AR") si está visible, aunque también aparezca un código "TN ..." más arriba.
+2. PRIORIDAD 2 — Paq.Ar / E-commerce / Mercado Libre: códigos alfanuméricos o numéricos de 12 a 25 caracteres (ej. 000097139553CIC5GL5C301, 19781708E237CT0001).
+   - En etiquetas Paq.Ar suele aparecer precedido por el rótulo impreso "TN" (ej. "TN 000097139553CIC5GL5C301"). Si NO hay un código S10 visible, devolvé este código SIN el prefijo "TN" (ej. "000097139553CIC5GL5C301").
 
 Reglas estrictas:
-1. Ignorá renglones de cuaderno, fechas, direcciones, nombres, precios u otro texto irrelevante.
-2. Eliminá espacios, guiones y puntos del código.
+1. IGNORÁ EXPLÍCITAMENTE los campos "F.PAGADO", "VENDEDOR", "CLIENTE", "CP", códigos de sucursal o planta (ej. "PBA-BHIF", "T&T CP SUC BGS"), pesos, medidas, renglones de cuaderno, fechas, direcciones, nombres y precios.
+2. Eliminá rótulos impresos ("T&T", "TN" delante de códigos largos Paq.Ar), espacios, guiones, dos puntos y puntos del código.
 3. En los bloques que deben ser estrictamente numéricos (por ejemplo los dígitos centrales de un S10), no confundas el cero "0" con la letra "O", ni el "1" con "I" o "l", y prestá especial atención a distinguir "7" manuscrito de "1".
 4. Si no hay ningún código de seguimiento legible en la imagen, devolvé null.
 
@@ -116,27 +118,95 @@ export function autocorrectS10CheckDigit(code) {
   return code;
 }
 
-function cleanExtractedCode(rawCode) {
+const JUNK_LABELED_REGEX =
+  /\b(?:F\.?\s*PAGADO|VENDEDOR|CLIENTE|CP|SUC(?:URSAL)?)\b\s*[:#-]?\s*[A-Z0-9-]{2,20}/gi;
+const JUNK_BRANCH_REGEX = /\b(?:PBA-[A-Z0-9]{2,8}|T\s*&\s*T\s+CP(?:\s+SUC(?:\s+BGS)?)?)\b/gi;
+
+function stripJunkFields(text) {
+  return String(text || '')
+    .toUpperCase()
+    .replace(JUNK_LABELED_REGEX, ' ')
+    .replace(JUNK_BRANCH_REGEX, ' ');
+}
+
+export function cleanExtractedCode(rawCode) {
   if (!rawCode || typeof rawCode !== 'string') return null;
 
-  let cleaned = rawCode.replace(/[\s.-]+/g, '').toUpperCase();
+  let text = rawCode.trim().toUpperCase();
+  if (!text || text === 'NULL' || text === 'NONE') return null;
+
+  // Quitar rótulo impreso "T&T" / "T&T:" al inicio
+  text = text.replace(/^T\s*&\s*T[\s:.-]*/i, '');
+
+  // Quitar rótulo impreso "TN" / "TN:" cuando precede a un código largo Paq.Ar / E-commerce (12..25 alfanuméricos)
+  // sin afectar códigos S10 que empiezan con TN (ej. TN123456789AR o TN45678)
+  const tnLabeled = text.match(/^TN[\s:.-]*([A-Z0-9]{12,25})$/);
+  if (tnLabeled && /\d{4,}/.test(tnLabeled[1]) && !/^\d{1,9}AR$/.test(tnLabeled[1])) {
+    text = tnLabeled[1];
+  }
+
+  let cleaned = text.replace(/[\s:.-]+/g, '');
   if (!cleaned || cleaned === 'NULL' || cleaned === 'NONE') return null;
+
+  // Si OCR perdió el "&" de "T&T" dejando "TT" pegado a un S10
+  const ttS10 = cleaned.match(/^TT([A-Z]{2}[0-9OI]{5,9}(?:[A-Z]{2})?)$/);
+  if (ttS10) {
+    cleaned = ttS10[1];
+  }
 
   const s10Candidate = cleaned.match(/^([A-Z]{2})([0-9OI]{5,9})([A-Z]{2})?$/);
   if (s10Candidate) {
     const [, prefix, middle, suffix = ''] = s10Candidate;
     const fixedDigits = middle.replace(/O/g, '0').replace(/I/g, '1');
     cleaned = `${prefix}${fixedDigits}${suffix}`;
+    return autocorrectS10CheckDigit(cleaned);
   }
 
-  if (!/^[A-Z0-9]{6,30}$/.test(cleaned)) {
-    return null;
+  // Paq.Ar / E-commerce: 12 a 25 alfanuméricos con al menos 4 dígitos (descarta F.PAGADO/VENDEDOR/CLIENTE de 8..10 dígitos y sucursales sin dígitos)
+  if (/^[A-Z0-9]{12,25}$/.test(cleaned) && /\d{4,}/.test(cleaned)) {
+    return cleaned;
   }
 
-  return autocorrectS10CheckDigit(cleaned);
+  return null;
 }
 
-function parseModelResponse(rawText) {
+function extractFromFreeText(rawText) {
+  const sanitized = stripJunkFields(rawText);
+
+  // Prioridad 1: S10 completo (2 letras + 9 dígitos + 2 letras de país, ej. T&T HC606372094AR)
+  const s10Full = sanitized.match(
+    /(?:T\s*&\s*T[\s:.-]*)?\b([A-Z]{2}[\s-]?[0-9OI]{9}[\s-]?[A-Z]{2})\b/
+  );
+  if (s10Full) {
+    const code = cleanExtractedCode(s10Full[1]);
+    if (code) return code;
+  }
+
+  // Prioridad 2: Rótulo TN + código largo Paq.Ar / E-commerce (sin el prefijo TN)
+  const tnPaqar = sanitized.match(/\bTN[\s:.-]*([A-Z0-9]{12,25})\b/);
+  if (tnPaqar && /\d{4,}/.test(tnPaqar[1]) && !/^\d{1,9}AR$/.test(tnPaqar[1])) {
+    const code = cleanExtractedCode(tnPaqar[1]);
+    if (code) return code;
+  }
+
+  // Prioridad 3: S10 nacional corto o sin AR (ej. CD12345AR o HC606372094)
+  const s10Short = sanitized.match(/\b([A-Z]{2}[\s-]?[0-9OI]{5,9}(?:[\s-]?AR)?)\b/);
+  if (s10Short) {
+    const code = cleanExtractedCode(s10Short[1]);
+    if (code) return code;
+  }
+
+  // Prioridad 4: Paq.Ar / E-commerce suelto de 12 a 25 caracteres con al menos 4 dígitos
+  const ecommerceMatches = sanitized.matchAll(/\b([A-Z0-9]{12,25})\b/g);
+  for (const m of ecommerceMatches) {
+    const code = cleanExtractedCode(m[1]);
+    if (code) return code;
+  }
+
+  return null;
+}
+
+export function parseModelResponse(rawText) {
   if (!rawText || typeof rawText !== 'string') return null;
 
   // Eliminar bloques <think>...</think> (y posibles bloques <think> sin cierre) y fences ```json
@@ -155,7 +225,8 @@ function parseModelResponse(rawText) {
   try {
     const parsed = JSON.parse(trimmed);
     if (parsed && Object.prototype.hasOwnProperty.call(parsed, 'code')) {
-      return cleanExtractedCode(parsed.code);
+      if (parsed.code === null) return null;
+      return cleanExtractedCode(parsed.code) || extractFromFreeText(String(parsed.code));
     }
   } catch {
     // Continúa a extractores de respaldo
@@ -163,24 +234,13 @@ function parseModelResponse(rawText) {
 
   const jsonFieldMatch = trimmed.match(/"code"\s*:\s*"([^"]+)"/i);
   if (jsonFieldMatch) {
-    return cleanExtractedCode(jsonFieldMatch[1]);
+    return cleanExtractedCode(jsonFieldMatch[1]) || extractFromFreeText(jsonFieldMatch[1]);
   }
   if (/"code"\s*:\s*null/i.test(trimmed)) {
     return null;
   }
 
-  const normalized = trimmed.toUpperCase();
-  const s10Plain = normalized.match(/\b([A-Z]{2}[\s-]?[0-9OI]{5,9}[\s-]?(?:[A-Z]{2})?)\b/);
-  if (s10Plain) {
-    return cleanExtractedCode(s10Plain[1]);
-  }
-
-  const ecommercePlain = normalized.match(/\b([A-Z0-9]{12,25})\b/);
-  if (ecommercePlain && /\d{4,}/.test(ecommercePlain[1])) {
-    return cleanExtractedCode(ecommercePlain[1]);
-  }
-
-  return null;
+  return extractFromFreeText(trimmed);
 }
 
 function sanitizeErrorText(rawBody) {

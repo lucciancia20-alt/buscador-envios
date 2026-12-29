@@ -92,12 +92,37 @@ const CIRCUIT_TO_REFERER = {
   mercadolibre: `${BASE_URL}/formularios/mercadolibre`,
 };
 
-function parseTrackingCode(rawInput) {
+function stripPrintedLabelPrefixes(rawInput) {
+  let text = rawInput.trim().toUpperCase();
+  if (!text) return '';
+
+  // Quitar rótulo impreso "T&T" / "T&T:" al inicio
+  text = text.replace(/^T\s*&\s*T[\s:.-]*/i, '');
+
+  // Quitar rótulo impreso "TN" / "TN:" cuando precede a un código Paq.Ar / E-commerce (12..25 alfanuméricos)
+  // Sin afectar códigos S10 que empiezan con TN (ej. TN123456789AR o TN45678)
+  const tnLabeled = text.match(/^TN[\s:.-]*([A-Z0-9]{12,25})$/);
+  if (tnLabeled && /\d{4,}/.test(tnLabeled[1]) && !/^\d{1,9}AR$/.test(tnLabeled[1])) {
+    text = tnLabeled[1];
+  }
+
+  let cleaned = text.replace(/[\s:.-]+/g, '');
+
+  // Si un OCR perdió el "&" de "T&T" dejando "TT" pegado a un S10
+  const ttS10 = cleaned.match(/^TT([A-Z]{2}\d{5,9}(?:[A-Z]{2})?)$/);
+  if (ttS10) {
+    cleaned = ttS10[1];
+  }
+
+  return cleaned;
+}
+
+export function parseTrackingCode(rawInput) {
   if (typeof rawInput !== 'string') {
     return { valid: false, error: 'Ingresá un código de seguimiento válido.' };
   }
 
-  const cleaned = rawInput.replace(/[\s-]+/g, '').toUpperCase();
+  const cleaned = stripPrintedLabelPrefixes(rawInput);
   if (!cleaned) {
     return { valid: false, error: 'El código de seguimiento está vacío.' };
   }
