@@ -1,87 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, X, AlertCircle, Loader2, ScanText, ImageUp } from 'lucide-react';
+import { Camera, X, AlertCircle, Loader2, ScanText } from 'lucide-react';
 import { extractTrackingCode } from '../utils/trackingPreview';
+import { recognizeTrackingCodeFromBase64 } from '../utils/ocrClient';
 
 const SCANNER_ELEMENT_ID = 'barcode-camera-reader';
 const MAX_CAPTURE_WIDTH = 900;
-const MAX_UPLOAD_DIMENSION = 1280;
-
-async function compressImageFileToJpegBase64(file) {
-  let source = null;
-  let srcW = 0;
-  let srcH = 0;
-  let cleanup = () => {};
-
-  if (typeof createImageBitmap === 'function') {
-    try {
-      const bitmap = await createImageBitmap(file);
-      source = bitmap;
-      srcW = bitmap.width;
-      srcH = bitmap.height;
-      cleanup = () => {
-        try {
-          bitmap.close?.();
-        } catch {
-          // noop
-        }
-      };
-    } catch {
-      source = null;
-    }
-  }
-
-  if (!source) {
-    const objectUrl = URL.createObjectURL(file);
-    cleanup = () => URL.revokeObjectURL(objectUrl);
-    const img = await new Promise((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('No se pudo cargar la imagen seleccionada.'));
-      el.src = objectUrl;
-    });
-    source = img;
-    srcW = img.naturalWidth || img.width;
-    srcH = img.naturalHeight || img.height;
-  }
-
-  try {
-    if (!srcW || !srcH) {
-      throw new Error('Imagen sin dimensiones válidas.');
-    }
-
-    const scale = Math.min(1, MAX_UPLOAD_DIMENSION / Math.max(srcW, srcH));
-    const outW = Math.max(1, Math.round(srcW * scale));
-    const outH = Math.max(1, Math.round(srcH * scale));
-
-    const canvas = document.createElement('canvas');
-    canvas.width = outW;
-    canvas.height = outH;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('No se pudo procesar la imagen en el navegador.');
-    }
-
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, outW, outH);
-    ctx.drawImage(source, 0, 0, outW, outH);
-
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-    return dataUrl.split(',')[1] || '';
-  } finally {
-    cleanup();
-  }
-}
 
 export default function BarcodeScannerModal({ open, onClose, onDetected }) {
   const [status, setStatus] = useState('starting'); // starting | ready | error
   const [errorMessage, setErrorMessage] = useState('');
-  const [ocrMode, setOcrMode] = useState(null); // null | 'camera' | 'gallery'
+  const [ocrLoading, setOcrLoading] = useState(false);
   const [ocrFeedback, setOcrFeedback] = useState('');
   const scannerRef = useRef(null);
   const handledRef = useRef(false);
-  const fileInputRef = useRef(null);
-  const pickingFileRef = useRef(false);
-  const ocrLoading = ocrMode !== null;
 
   const releaseVideoTracks = useCallback(() => {
     const container = document.getElementById(SCANNER_ELEMENT_ID);
@@ -141,10 +72,9 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
     let cancelled = false;
     let localInstance = null;
     handledRef.current = false;
-    pickingFileRef.current = false;
     setStatus('starting');
     setErrorMessage('');
-    setOcrMode(null);
+    setOcrLoading(false);
     setOcrFeedback('');
 
     const startCamera = async () => {
@@ -243,30 +173,19 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
 
     const handlePageHidden = () => {
       if (document.visibilityState === 'hidden') {
-        if (pickingFileRef.current) return;
         cancelled = true;
         stopInstanceSafely(localInstance || scannerRef.current);
         onClose();
       }
     };
 
-    const handleWindowFocus = () => {
-      if (pickingFileRef.current) {
-        setTimeout(() => {
-          pickingFileRef.current = false;
-        }, 400);
-      }
-    };
-
     const handlePageHide = () => {
-      if (pickingFileRef.current) return;
       cancelled = true;
       stopInstanceSafely(localInstance || scannerRef.current);
       onClose();
     };
 
     window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('focus', handleWindowFocus);
     document.addEventListener('visibilitychange', handlePageHidden);
     window.addEventListener('pagehide', handlePageHide);
 
@@ -275,46 +194,11 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
     return () => {
       cancelled = true;
       window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('focus', handleWindowFocus);
       document.removeEventListener('visibilitychange', handlePageHidden);
       window.removeEventListener('pagehide', handlePageHide);
       stopInstanceSafely(localInstance || scannerRef.current);
     };
   }, [open, onClose, onDetected, stopInstanceSafely]);
-
-  const submitOcrImage = async (imageBase64, fallbackMessage) => {
-    if (!imageBase64) {
-      setOcrFeedback('No se pudo preparar la imagen. Intentá con otra foto.');
-      return;
-    }
-
-    const response = await fetch('/api/ocr', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        imageBase64,
-        mimeType: 'image/jpeg',
-      }),
-    });
-
-    const data = await response.json();
-
-    if (data?.ok && data?.code) {
-      if (handledRef.current) return;
-      const normalizedCode = extractTrackingCode(data.code);
-      if (!normalizedCode) {
-        setOcrFeedback(fallbackMessage);
-        return;
-      }
-      handledRef.current = true;
-      await stopScannerSafely();
-      onDetected(normalizedCode);
-      onClose();
-      return;
-    }
-
-    setOcrFeedback(data?.error || fallbackMessage);
-  };
 
   const handleReadTextOcr = async () => {
     if (ocrLoading || status !== 'ready') return;
@@ -327,7 +211,7 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
       return;
     }
 
-    setOcrMode('camera');
+    setOcrLoading(true);
     setOcrFeedback('');
 
     try {
@@ -368,50 +252,25 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
       const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
       const imageBase64 = dataUrl.split(',')[1] || '';
 
-      await submitOcrImage(
+      const result = await recognizeTrackingCodeFromBase64(
         imageBase64,
         'No se pudo leer ningún código claro. Acercá un poco más la cámara e intentá de nuevo.'
       );
+
+      if (result.ok && result.code) {
+        if (handledRef.current) return;
+        handledRef.current = true;
+        await stopScannerSafely();
+        onDetected(result.code);
+        onClose();
+        return;
+      }
+
+      setOcrFeedback(result.error);
     } catch {
       setOcrFeedback('Error de conexión al leer la imagen. Intentá nuevamente.');
     } finally {
-      setOcrMode(null);
-    }
-  };
-
-  const handleOpenGalleryPicker = () => {
-    if (ocrLoading) return;
-    pickingFileRef.current = true;
-    fileInputRef.current?.click();
-  };
-
-  const handleGalleryFileChange = async (e) => {
-    const input = e.target;
-    const file = input.files?.[0];
-    pickingFileRef.current = false;
-
-    if (!file) return;
-
-    if (file.type && !file.type.startsWith('image/')) {
-      setOcrFeedback('Seleccioná un archivo de imagen válido (JPG, PNG o WebP).');
-      input.value = '';
-      return;
-    }
-
-    setOcrMode('gallery');
-    setOcrFeedback('');
-
-    try {
-      const imageBase64 = await compressImageFileToJpegBase64(file);
-      await submitOcrImage(
-        imageBase64,
-        'No se detectó un código de seguimiento válido en esa foto. Probá con otra imagen más nítida.'
-      );
-    } catch {
-      setOcrFeedback('No se pudo procesar la foto seleccionada. Intentá con otra imagen.');
-    } finally {
-      input.value = '';
-      setOcrMode(null);
+      setOcrLoading(false);
     }
   };
 
@@ -451,8 +310,11 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
         </p>
 
         {/* Contenedor del visor */}
-        <div className="relative overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950">
-          <div id={SCANNER_ELEMENT_ID} className="min-h-[260px] w-full" />
+        <div className="relative h-[42dvh] min-h-[240px] max-h-[340px] overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950">
+          <div
+            id={SCANNER_ELEMENT_ID}
+            className="h-full w-full [&_video]:h-full [&_video]:w-full [&_video]:object-cover"
+          />
 
           {status === 'starting' && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-zinc-950/90 text-xs text-zinc-400">
@@ -484,60 +346,30 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
           </div>
         )}
 
-        <div className="mt-4 flex flex-col gap-2">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            onChange={handleGalleryFileChange}
-            className="hidden"
-            aria-label="Subir foto de galería"
-          />
-
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <button
-              type="button"
-              onClick={handleReadTextOcr}
-              disabled={status !== 'ready' || ocrLoading}
-              className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition-colors hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              {ocrMode === 'camera' ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Leyendo código...</span>
-                </>
-              ) : (
-                <>
-                  <ScanText className="h-4 w-4" />
-                  <span>Leer texto / escrito a mano</span>
-                </>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleOpenGalleryPicker}
-              disabled={ocrLoading}
-              className="inline-flex items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2.5 text-sm font-medium text-zinc-100 transition-colors hover:border-amber-400/50 hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              {ocrMode === 'gallery' ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin text-amber-400" />
-                  <span>Procesando foto...</span>
-                </>
-              ) : (
-                <>
-                  <ImageUp className="h-4 w-4 text-amber-400" />
-                  <span>Subir foto de galería</span>
-                </>
-              )}
-            </button>
-          </div>
+        <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <button
+            type="button"
+            onClick={handleReadTextOcr}
+            disabled={status !== 'ready' || ocrLoading}
+            className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition-colors hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {ocrLoading ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Leyendo código...</span>
+              </>
+            ) : (
+              <>
+                <ScanText className="h-4 w-4" />
+                <span>Leer texto / escrito a mano</span>
+              </>
+            )}
+          </button>
 
           <button
             type="button"
             onClick={onClose}
-            className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-4 py-2 text-xs font-medium text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
+            className="rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2.5 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-700"
           >
             Cerrar
           </button>

@@ -1,6 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import { Search, ScanBarcode, Camera, Loader2, X, Sparkles, AlertCircle } from 'lucide-react';
+import {
+  Search,
+  ScanBarcode,
+  Camera,
+  ImagePlus,
+  Loader2,
+  X,
+  Sparkles,
+  AlertCircle,
+} from 'lucide-react';
 import { previewTrackingCode } from '../utils/trackingPreview';
+import {
+  compressImageFileToJpegBase64,
+  recognizeTrackingCodeFromBase64,
+} from '../utils/ocrClient';
 
 const DESKTOP_PLACEHOLDER = 'Pegá o escaneá tu código (ej. HC606372094AR)';
 const MOBILE_PLACEHOLDER = 'Pegá o escaneá tu código';
@@ -15,6 +28,9 @@ export default function SearchBar({
   selectTrigger,
 }) {
   const inputRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const [galleryLoading, setGalleryLoading] = useState(false);
+  const [galleryError, setGalleryError] = useState('');
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia('(min-width: 640px)').matches : true
   );
@@ -41,8 +57,44 @@ export default function SearchBar({
   const handleSubmit = (e) => {
     e.preventDefault();
     const trimmed = value.trim();
-    if (!trimmed || loading) return;
+    if (!trimmed || loading || galleryLoading) return;
+    setGalleryError('');
     onSearch(trimmed);
+  };
+
+  const handleGalleryFileChange = async (e) => {
+    const input = e.target;
+    const file = input.files?.[0];
+    if (!file) return;
+
+    if (file.type && !file.type.startsWith('image/')) {
+      setGalleryError('Seleccioná un archivo de imagen válido (JPG, PNG o WebP).');
+      input.value = '';
+      return;
+    }
+
+    setGalleryLoading(true);
+    setGalleryError('');
+
+    try {
+      const imageBase64 = await compressImageFileToJpegBase64(file);
+      const res = await recognizeTrackingCodeFromBase64(
+        imageBase64,
+        'No se detectó un código de seguimiento válido en esa foto. Probá con otra imagen más nítida.'
+      );
+
+      if (res.ok && res.code) {
+        onChange(res.code);
+        onSearch(res.code);
+      } else {
+        setGalleryError(res.error);
+      }
+    } catch {
+      setGalleryError('No se pudo procesar la foto seleccionada. Intentá con otra imagen.');
+    } finally {
+      input.value = '';
+      setGalleryLoading(false);
+    }
   };
 
   return (
@@ -60,21 +112,34 @@ export default function SearchBar({
             spellCheck={false}
             autoComplete="off"
             value={value}
-            onChange={(e) => onChange(e.target.value)}
+            onChange={(e) => {
+              if (galleryError) setGalleryError('');
+              onChange(e.target.value);
+            }}
             placeholder={isDesktop ? DESKTOP_PLACEHOLDER : MOBILE_PLACEHOLDER}
             className="w-full min-w-0 bg-transparent px-1.5 py-2.5 font-mono text-sm tracking-wide text-zinc-100 placeholder:font-sans placeholder:tracking-normal placeholder:text-white/35 focus:outline-none sm:px-0 sm:text-lg"
             aria-label="Código de seguimiento de envío"
           />
 
-          {value && !loading && (
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleGalleryFileChange}
+            className="hidden"
+            aria-label="Subir foto de galería"
+          />
+
+          {value && !loading && !galleryLoading && (
             <button
               type="button"
               onClick={() => {
+                setGalleryError('');
                 onChange('');
                 onClearInput?.();
                 inputRef.current?.focus();
               }}
-              className="rounded-lg p-2 text-zinc-500 transition-colors hover:bg-zinc-800 hover:text-zinc-200"
+              className="rounded-lg p-1.5 text-zinc-500 transition-colors hover:bg-zinc-800 hover:text-zinc-200 sm:p-2"
               title="Limpiar campo"
               aria-label="Limpiar campo"
             >
@@ -84,9 +149,29 @@ export default function SearchBar({
 
           <button
             type="button"
+            onClick={() => {
+              if (!galleryLoading && !loading) {
+                setGalleryError('');
+                fileInputRef.current?.click();
+              }
+            }}
+            disabled={loading || galleryLoading}
+            className="inline-flex shrink-0 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 p-2 text-zinc-300 transition-colors hover:border-amber-400/50 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-40 sm:p-2.5"
+            title="Subir foto de galería"
+            aria-label="Subir foto de galería"
+          >
+            {galleryLoading ? (
+              <Loader2 className="h-4 w-4 animate-spin text-amber-400" />
+            ) : (
+              <ImagePlus className="h-4 w-4" />
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenScanner}
-            disabled={loading}
-            className="inline-flex shrink-0 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-zinc-300 transition-colors hover:border-amber-400/50 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-40"
+            disabled={loading || galleryLoading}
+            className="inline-flex shrink-0 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 p-2 text-zinc-300 transition-colors hover:border-amber-400/50 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-40 sm:p-2.5"
             title="Escanear código de barras con la cámara"
             aria-label="Escanear código de barras con la cámara"
           >
@@ -95,9 +180,9 @@ export default function SearchBar({
 
           <button
             type="submit"
-            disabled={loading || !value.trim()}
-            className={`inline-flex shrink-0 items-center gap-2 rounded-lg bg-amber-400 px-3.5 py-2.5 text-sm font-semibold text-zinc-950 transition-colors hover:bg-amber-300 disabled:cursor-not-allowed sm:px-4 ${
-              loading ? 'disabled:opacity-75' : 'disabled:opacity-95'
+            disabled={loading || galleryLoading || !value.trim()}
+            className={`inline-flex shrink-0 items-center gap-2 rounded-lg bg-amber-400 px-3 py-2.5 text-sm font-semibold text-zinc-950 transition-colors hover:bg-amber-300 disabled:cursor-not-allowed sm:px-4 ${
+              loading || galleryLoading ? 'disabled:opacity-75' : 'disabled:opacity-95'
             }`}
           >
             {loading ? (
@@ -115,9 +200,19 @@ export default function SearchBar({
         </div>
       </form>
 
-      {/* Detección en vivo */}
+      {/* Detección en vivo / estado OCR de galería */}
       <div className="mt-3 min-h-[28px]">
-        {preview ? (
+        {galleryLoading ? (
+          <div className="inline-flex items-center gap-2 rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-1.5 text-xs text-amber-200">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-400" />
+            <span>Leyendo código de la foto...</span>
+          </div>
+        ) : galleryError ? (
+          <div className="inline-flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200">
+            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+            <span>{galleryError}</span>
+          </div>
+        ) : preview ? (
           <div
             className={`inline-flex flex-wrap items-center gap-2 rounded-lg border px-3 py-1.5 text-xs ${
               preview.valid
