@@ -153,7 +153,7 @@ async function callSingleGeminiModel(model, apiKey, base64Data, mimeType) {
 
     if (!res.ok) {
       const errBody = await res.text().catch(() => '');
-      const detail = formatProviderDetail(`Gemini (${model})`, res.status, errBody);
+      const detail = formatProviderDetail(model, res.status, errBody);
       console.error('[ocr]', detail);
       return { ok: false, status: res.status, detail };
     }
@@ -170,8 +170,8 @@ async function callSingleGeminiModel(model, apiKey, base64Data, mimeType) {
   } catch (err) {
     const detail =
       err.name === 'AbortError'
-        ? `Gemini (${model}): tiempo de espera agotado`
-        : `Gemini (${model}): ${err.message}`;
+        ? `${model}: tiempo de espera agotado`
+        : `${model}: ${err.message}`;
     console.error('[ocr]', detail);
     return { ok: false, status: 0, detail };
   } finally {
@@ -180,21 +180,26 @@ async function callSingleGeminiModel(model, apiKey, base64Data, mimeType) {
 }
 
 async function callGeminiCascade(apiKey, base64Data, mimeType) {
-  let lastResult = null;
-  const retryableStatuses = new Set([0, 400, 404, 429, 500, 503]);
+  const errors = [];
 
   for (const model of GEMINI_MODELS) {
     const res = await callSingleGeminiModel(model, apiKey, base64Data, mimeType);
     if (res.ok) {
       return res;
     }
-    lastResult = res;
-    if (!retryableStatuses.has(res.status)) {
+    if (res.detail) {
+      errors.push(res.detail);
+    }
+    // Si la clave misma es rechazada (401/403), no tiene sentido reintentar otros modelos
+    if (res.status === 401 || res.status === 403) {
       break;
     }
   }
 
-  return lastResult || { ok: false, detail: 'Gemini: sin respuesta' };
+  return {
+    ok: false,
+    detail: errors.length > 0 ? errors.join(' | ').slice(0, 240) : 'Gemini: sin respuesta',
+  };
 }
 
 async function callGroqVision(apiKey, base64Data, mimeType) {
