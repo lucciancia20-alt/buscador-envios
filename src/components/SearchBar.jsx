@@ -1,0 +1,124 @@
+import { useEffect, useRef } from 'react';
+import { Search, ScanBarcode, Loader2, X, Sparkles, AlertCircle } from 'lucide-react';
+import { previewTrackingCode } from '../utils/trackingPreview';
+
+export default function SearchBar({ value, onChange, onSearch, loading, selectTrigger }) {
+  const inputRef = useRef(null);
+  const preview = previewTrackingCode(value);
+
+  useEffect(() => {
+    if (selectTrigger > 0 && inputRef.current) {
+      inputRef.current.focus();
+      inputRef.current.select();
+    }
+  }, [selectTrigger]);
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    const trimmed = value.trim();
+    if (!trimmed || loading) return;
+    onSearch(trimmed);
+  };
+
+  return (
+    <div className="w-full">
+      <form onSubmit={handleSubmit} className="relative">
+        <div className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 p-2 transition-colors focus-within:border-amber-400/70">
+          <div className="pl-2.5 text-zinc-500">
+            <ScanBarcode className="h-5 w-5" aria-hidden="true" />
+          </div>
+
+          <input
+            ref={inputRef}
+            type="text"
+            autoFocus
+            spellCheck={false}
+            autoComplete="off"
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            placeholder="Pegá o escaneá tu código (ej. HC606372094AR, TN45678, 19781708E237CT0001...)"
+            className="w-full bg-transparent py-2.5 text-base font-mono tracking-wide text-zinc-100 placeholder:font-sans placeholder:tracking-normal placeholder:text-zinc-500 focus:outline-none sm:text-lg"
+            aria-label="Código de seguimiento de envío"
+          />
+
+          {value && !loading && (
+            <button
+              type="button"
+              onClick={() => {
+                onChange('');
+                inputRef.current?.focus();
+              }}
+              className="rounded-lg p-2 text-zinc-500 transition-colors hover:bg-zinc-800 hover:text-zinc-200"
+              title="Limpiar campo"
+              aria-label="Limpiar campo"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+
+          <button
+            type="submit"
+            disabled={loading || !value.trim()}
+            className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition-colors hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {loading ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Buscando</span>
+              </>
+            ) : (
+              <>
+                <Search className="h-4 w-4" />
+                <span>Buscar</span>
+              </>
+            )}
+          </button>
+        </div>
+      </form>
+
+      {/* Detección en vivo */}
+      <div className="mt-3 min-h-[28px]">
+        {preview ? (
+          <div
+            className={`inline-flex flex-wrap items-center gap-2 rounded-lg border px-3 py-1.5 text-xs ${
+              preview.valid
+                ? 'border-zinc-800 bg-zinc-900/90 text-zinc-300'
+                : 'border-zinc-800 bg-zinc-900/60 text-zinc-400'
+            }`}
+          >
+            {preview.valid ? (
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+            ) : (
+              <AlertCircle className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+            )}
+            <span className="font-medium text-zinc-200">{preview.typeLabel}</span>
+            {preview.valid && (
+              <>
+                <span className="text-zinc-600">·</span>
+                <span className="text-zinc-400">Normalizado:</span>
+                <code className="rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 font-mono text-amber-300">
+                  {preview.normalizedCode}
+                </code>
+              </>
+            )}
+          </div>
+        ) : (
+          <p className="text-xs text-zinc-500">
+            Compatible con lector de código de barras (Enter envía y selecciona automáticamente). Probá{' '}
+            <button
+              type="button"
+              onClick={() => {
+                onChange('TEST123456789AR');
+                onSearch('TEST123456789AR');
+              }}
+              className="font-mono text-amber-400/90 underline decoration-amber-400/40 underline-offset-2 hover:text-amber-300"
+            >
+              TEST123456789AR
+            </button>{' '}
+            para ver un ejemplo.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}

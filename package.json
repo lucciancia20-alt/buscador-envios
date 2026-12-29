@@ -1,0 +1,25 @@
+{
+  "name": "buscador-correo",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --port 5179 --strictPort",
+    "pages:dev": "npm run build && npx wrangler pages dev dist --port 5179"
+  },
+  "dependencies": {
+    "lucide-react": "^0.469.0",
+    "qrcode": "^1.5.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.6",
+    "@vitejs/plugin-react": "^4.3.4",
+    "tailwindcss": "^4.0.6",
+    "vite": "^6.1.0",
+    "wrangler": "^4.4.0"
+  }
+}

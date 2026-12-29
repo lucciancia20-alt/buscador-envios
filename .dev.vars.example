@@ -1,0 +1,3 @@
+# Modos: hybrid | direct | 17track
+TRACKING_PROVIDER=hybrid
+TRACKING_17TRACK_KEY=

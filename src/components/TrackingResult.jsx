@@ -1,0 +1,368 @@
+import { useState } from 'react';
+import {
+  CheckCircle2,
+  Copy,
+  Check,
+  ExternalLink,
+  RefreshCw,
+  ShieldAlert,
+  PackageSearch,
+  MapPin,
+  Clock,
+  Layers,
+  Tag,
+  AlertTriangle,
+  Loader2,
+} from 'lucide-react';
+
+function getStatusBadgeStyle(status = '') {
+  const s = status.toLowerCase();
+  if (s.includes('entregado')) {
+    return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300';
+  }
+  if (s.includes('distribuci') || s.includes('camino') || s.includes('tránsito') || s.includes('transito')) {
+    return 'border-amber-400/40 bg-amber-400/10 text-amber-300';
+  }
+  if (s.includes('devuelto') || s.includes('rechazado') || s.includes('fallido')) {
+    return 'border-rose-500/30 bg-rose-500/10 text-rose-300';
+  }
+  return 'border-zinc-700 bg-zinc-800/80 text-zinc-200';
+}
+
+export default function TrackingResult({ data, onRefresh, loading, retrying }) {
+  const [copiedKey, setCopiedKey] = useState(null);
+
+  if (!data) return null;
+
+  const codeToCopy = data.normalizedCode || data.rawCode || '';
+  const status = data.status || data.code;
+
+  const handleCopy = async (text, key = 'main') => {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(null), 2000);
+    } catch {
+      // Fallback silencioso si el navegador restringe portapapeles
+    }
+  };
+
+  // Sincronización en curso (17TRACK recién registrado)
+  if (status === 'PENDING_SYNC') {
+    return (
+      <section className="rounded-xl border border-amber-500/30 bg-zinc-900 p-6">
+        <div className="flex items-start gap-4">
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-amber-400">
+            <Loader2 className="h-5 w-5 animate-spin" />
+          </div>
+          <div className="flex-1 space-y-2">
+            <h2 className="text-base font-semibold text-zinc-100">
+              Sincronizando historial del envío...
+            </h2>
+            <p className="text-sm text-zinc-400">
+              {retrying
+                ? 'Reintentando automáticamente en unos segundos...'
+                : data.message || 'El proveedor está obteniendo los últimos movimientos.'}
+            </p>
+            {codeToCopy && (
+              <code className="inline-block rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5 font-mono text-xs text-amber-300">
+                {codeToCopy}
+              </code>
+            )}
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  // Capa 3: FALLBACK_ROUTER o CAPTCHA_REQUIRED
+  if (status === 'FALLBACK_ROUTER' || status === 'CAPTCHA_REQUIRED') {
+    const showS10Parts = Boolean(data.isS10 && data.prefix && data.digits);
+
+    return (
+      <section className="rounded-xl border border-amber-500/40 bg-zinc-900 p-6">
+        <div className="flex items-start gap-4">
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-amber-400">
+            <ShieldAlert className="h-6 w-6" />
+          </div>
+          <div className="flex-1 space-y-3.5">
+            <div>
+              <h2 className="text-base font-semibold text-zinc-100">
+                Consulta directa en el formulario oficial
+              </h2>
+              <p className="mt-1 text-sm text-zinc-400">
+                {data.message ||
+                  'El servidor oficial solicitó verificación de seguridad. Te dejamos los datos ya normalizados para consultar en un clic.'}
+              </p>
+            </div>
+
+            {codeToCopy && (
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs">
+                  <span className="text-zinc-500">Código:</span>
+                  <code className="font-mono text-sm text-amber-300">{codeToCopy}</code>
+                </div>
+
+                {showS10Parts && (
+                  <>
+                    <div className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs">
+                      <span className="text-zinc-500">Prefijo:</span>
+                      <code className="font-mono text-zinc-200">{data.prefix}</code>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(data.digits, 'digits')}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-300 transition-colors hover:border-zinc-700"
+                      title="Copiar solo los 9 dígitos"
+                    >
+                      <span className="text-zinc-500">Dígitos:</span>
+                      <code className="font-mono text-zinc-200">{data.digits}</code>
+                      {copiedKey === 'digits' ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5 text-zinc-500" />
+                      )}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              <a
+                href={data.officialUrl || 'https://www.correoargentino.com.ar/seguimiento-de-envios'}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 rounded-lg bg-amber-400 px-4 py-2 text-sm font-semibold text-zinc-950 transition-colors hover:bg-amber-300"
+              >
+                <span>Abrir formulario oficial</span>
+                <ExternalLink className="h-4 w-4" />
+              </a>
+
+              <button
+                type="button"
+                onClick={() => handleCopy(codeToCopy, 'main')}
+                className="inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-800 px-3.5 py-2 text-sm font-medium text-zinc-200 transition-colors hover:bg-zinc-700"
+              >
+                {copiedKey === 'main' ? (
+                  <>
+                    <Check className="h-4 w-4 text-emerald-400" />
+                    <span>Código copiado</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-4 w-4" />
+                    <span>Copiar código normalizado</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  // Caso sin resultados o error controlado
+  if (!data.ok) {
+    const isInvalid = status === 'INVALID_CODE';
+    return (
+      <section className="rounded-xl border border-zinc-800 bg-zinc-900 p-6">
+        <div className="flex items-start gap-4">
+          <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-zinc-400">
+            {isInvalid ? (
+              <AlertTriangle className="h-5 w-5 text-amber-400" />
+            ) : (
+              <PackageSearch className="h-5 w-5 text-zinc-400" />
+            )}
+          </div>
+          <div className="flex-1 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-zinc-100">
+                {isInvalid ? 'Código no válido' : 'Sin movimientos encontrados'}
+              </h2>
+              {codeToCopy && (
+                <code className="rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5 font-mono text-xs text-amber-300">
+                  {codeToCopy}
+                </code>
+              )}
+            </div>
+            <p className="text-sm text-zinc-400">{data.message}</p>
+
+            {Array.isArray(data.attemptedCircuits) && data.attemptedCircuits.length > 0 && (
+              <p className="text-xs text-zinc-500">
+                Circuitos consultados:{' '}
+                <span className="font-mono text-zinc-400">
+                  {data.attemptedCircuits.join(' → ')}
+                </span>
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              {data.officialUrl && (
+                <a
+                  href={data.officialUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:text-zinc-100"
+                >
+                  <span>Verificar en Correo Argentino</span>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
+              {codeToCopy && (
+                <button
+                  type="button"
+                  onClick={() => handleCopy(codeToCopy, 'main')}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:text-zinc-100"
+                >
+                  {copiedKey === 'main' ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  <span>{copiedKey === 'main' ? 'Copiado' : 'Copiar código'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  // Resultado exitoso con movimientos
+  return (
+    <section className="space-y-4">
+      <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-5 sm:p-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="font-mono text-xl font-bold tracking-wider text-zinc-100 sm:text-2xl">
+                {data.normalizedCode}
+              </h2>
+
+              <button
+                type="button"
+                onClick={() => handleCopy(codeToCopy, 'main')}
+                className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 text-xs text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
+                title="Copiar código normalizado"
+              >
+                {copiedKey === 'main' ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-400" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+                <span>{copiedKey === 'main' ? 'Copiado' : 'Copiar'}</span>
+              </button>
+
+              {data.associatedPiece &&
+                data.associatedPiece.replace(/-/g, '') !== data.normalizedCode && (
+                  <span className="rounded-md border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 font-mono text-[11px] text-amber-300">
+                    Pieza: {data.associatedPiece}
+                  </span>
+                )}
+
+              {data.cached && (
+                <span className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-[11px] text-zinc-400">
+                  Caché (10 min)
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-zinc-400">
+              <span className="inline-flex items-center gap-1.5">
+                <Tag className="h-3.5 w-3.5 text-amber-400" />
+                <span>{data.pieceType}</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <Layers className="h-3.5 w-3.5 text-zinc-500" />
+                <span>{data.circuitLabel || data.circuit}</span>
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${getStatusBadgeStyle(
+                data.currentStatus
+              )}`}
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              <span>{data.currentStatus}</span>
+            </span>
+
+            <button
+              type="button"
+              onClick={() => onRefresh(data.normalizedCode)}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200 disabled:opacity-40"
+              title="Actualizar consultando sin caché"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>Actualizar</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Línea de tiempo vertical */}
+      <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-5 sm:p-6">
+        <div className="mb-5 flex items-center justify-between">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+            Historial de movimientos ({data.movements.length})
+          </h3>
+          <span className="text-[11px] text-zinc-500">Más reciente primero</span>
+        </div>
+
+        <ol className="relative space-y-6 border-l border-zinc-800 pl-6">
+          {data.movements.map((mov, idx) => {
+            const isFirst = idx === 0;
+            return (
+              <li key={`${mov.fecha}-${idx}`} className="relative">
+                <span
+                  className={`absolute -left-[29px] top-1.5 h-2.5 w-2.5 rounded-full border ${
+                    isFirst
+                      ? 'border-amber-300 bg-amber-400 ring-4 ring-amber-400/15'
+                      : 'border-zinc-700 bg-zinc-900'
+                  }`}
+                />
+
+                <div className="flex flex-col gap-1.5 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="space-y-1">
+                    <p
+                      className={`text-sm font-medium ${
+                        isFirst ? 'text-zinc-100' : 'text-zinc-300'
+                      }`}
+                    >
+                      {mov.historia || mov.estado}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-400">
+                      {mov.planta && (
+                        <span className="inline-flex items-center gap-1">
+                          <MapPin className="h-3.5 w-3.5 text-zinc-500" />
+                          <span>{mov.planta}</span>
+                        </span>
+                      )}
+                      {mov.estado && mov.estado !== mov.historia && (
+                        <span className="rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-[11px] text-zinc-300">
+                          {mov.estado}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="inline-flex shrink-0 items-center gap-1.5 font-mono text-xs text-zinc-500">
+                    <Clock className="h-3.5 w-3.5" />
+                    <span>{mov.fecha || 'Sin fecha'}</span>
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+    </section>
+  );
+}
