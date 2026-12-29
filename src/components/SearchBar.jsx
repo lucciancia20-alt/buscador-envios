@@ -1,6 +1,9 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Search, ScanBarcode, Camera, Loader2, X, Sparkles, AlertCircle } from 'lucide-react';
 import { previewTrackingCode } from '../utils/trackingPreview';
+
+const DESKTOP_PLACEHOLDER = 'Pegá o escaneá tu código (ej. HC606372094AR)';
+const MOBILE_PLACEHOLDER = 'Pegá o escaneá tu código';
 
 export default function SearchBar({
   value,
@@ -12,7 +15,19 @@ export default function SearchBar({
   selectTrigger,
 }) {
   const inputRef = useRef(null);
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 640px)').matches : true
+  );
   const preview = previewTrackingCode(value);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 640px)');
+    const handleChange = (e) => setIsDesktop(e.matches);
+    setIsDesktop(mq.matches);
+    mq.addEventListener('change', handleChange);
+    return () => mq.removeEventListener('change', handleChange);
+  }, []);
 
   useEffect(() => {
     if (selectTrigger > 0 && inputRef.current) {
@@ -44,8 +59,8 @@ export default function SearchBar({
             autoComplete="off"
             value={value}
             onChange={(e) => onChange(e.target.value)}
-            placeholder="Pegá o escaneá tu código (ej. HC606372094AR, 19781708E237CT0001...)"
-            className="w-full min-w-0 bg-transparent px-1.5 py-2.5 font-mono text-sm tracking-wide text-zinc-100 placeholder:font-sans placeholder:tracking-normal placeholder:text-zinc-500 focus:outline-none sm:px-0 sm:text-lg"
+            placeholder={isDesktop ? DESKTOP_PLACEHOLDER : MOBILE_PLACEHOLDER}
+            className="w-full min-w-0 bg-transparent px-1.5 py-2.5 font-mono text-sm tracking-wide text-zinc-100 placeholder:font-sans placeholder:tracking-normal placeholder:text-white/35 focus:outline-none sm:px-0 sm:text-lg"
             aria-label="Código de seguimiento de envío"
           />
 
@@ -79,7 +94,9 @@ export default function SearchBar({
           <button
             type="submit"
             disabled={loading || !value.trim()}
-            className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-amber-400 px-3.5 py-2.5 text-sm font-semibold text-zinc-950 transition-colors hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-40 sm:px-4"
+            className={`inline-flex shrink-0 items-center gap-2 rounded-lg bg-amber-400 px-3.5 py-2.5 text-sm font-semibold text-zinc-950 transition-colors hover:bg-amber-300 disabled:cursor-not-allowed sm:px-4 ${
+              loading ? 'disabled:opacity-75' : 'disabled:opacity-95'
+            }`}
           >
             {loading ? (
               <>

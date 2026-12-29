@@ -106,7 +106,10 @@ export default function RecentHistory({ items, onSelect, onClear }) {
               {entry.code}
             </span>
             {entry.status && (
-              <span className="max-w-[130px] truncate text-[11px] text-zinc-500">
+              <span
+                className="max-w-[150px] truncate text-[11px] text-white/85 sm:max-w-[240px]"
+                title={entry.status}
+              >
                 · {entry.status}
               </span>
             )}
