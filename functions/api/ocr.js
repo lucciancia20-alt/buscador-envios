@@ -1,7 +1,12 @@
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024; // 2 MB
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const REQUEST_TIMEOUT_MS = 18000;
-const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+const GEMINI_MODELS = [
+  'gemini-3.0-flash',
+  'gemini-flash-latest',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+];
 
 const OCR_PROMPT = `Sos un lector OCR especializado en etiquetas y anotaciones manuscritas de envíos postales de Correo Argentino y paquetería en Argentina.
 Tu ÚNICA tarea es extraer el código de seguimiento postal visible en la imagen.
@@ -112,16 +117,6 @@ async function callSingleGeminiModel(model, apiKey, base64Data, mimeType) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
-  const generationConfig = {
-    temperature: 0,
-    responseMimeType: 'application/json',
-  };
-
-  // thinkingConfig aplica a familia Gemini 2.5
-  if (model.startsWith('gemini-2.5')) {
-    generationConfig.thinkingConfig = { thinkingBudget: 0 };
-  }
-
   try {
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
@@ -145,7 +140,9 @@ async function callSingleGeminiModel(model, apiKey, base64Data, mimeType) {
               ],
             },
           ],
-          generationConfig,
+          generationConfig: {
+            temperature: 0,
+          },
         }),
         signal: controller.signal,
       }
@@ -155,7 +152,7 @@ async function callSingleGeminiModel(model, apiKey, base64Data, mimeType) {
       const errBody = await res.text().catch(() => '');
       const detail = formatProviderDetail(model, res.status, errBody);
       console.error('[ocr]', detail);
-      return { ok: false, status: res.status, detail };
+      return { ok: false, model, status: res.status, detail };
     }
 
     const json = await res.json();
@@ -173,32 +170,43 @@ async function callSingleGeminiModel(model, apiKey, base64Data, mimeType) {
         ? `${model}: tiempo de espera agotado`
         : `${model}: ${err.message}`;
     console.error('[ocr]', detail);
-    return { ok: false, status: 0, detail };
+    return { ok: false, model, status: 0, detail };
   } finally {
     clearTimeout(timeout);
   }
 }
 
 async function callGeminiCascade(apiKey, base64Data, mimeType) {
-  const errors = [];
+  const summaryParts = [];
+  let firstDetail = '';
 
   for (const model of GEMINI_MODELS) {
     const res = await callSingleGeminiModel(model, apiKey, base64Data, mimeType);
     if (res.ok) {
       return res;
     }
-    if (res.detail) {
-      errors.push(res.detail);
+
+    const shortName = model.replace(/^gemini-/, '');
+    summaryParts.push(`${shortName}:${res.status || 'ERR'}`);
+    if (!firstDetail && res.detail) {
+      firstDetail = res.detail;
     }
+
     // Si la clave misma es rechazada (401/403), no tiene sentido reintentar otros modelos
     if (res.status === 401 || res.status === 403) {
       break;
     }
   }
 
+  const compactSummary = summaryParts.join(' | ');
+  const combinedDetail =
+    summaryParts.length > 1
+      ? `${compactSummary} (${firstDetail.slice(0, 120)})`
+      : firstDetail || compactSummary || 'Gemini: sin respuesta';
+
   return {
     ok: false,
-    detail: errors.length > 0 ? errors.join(' | ').slice(0, 240) : 'Gemini: sin respuesta',
+    detail: combinedDetail,
   };
 }
 
