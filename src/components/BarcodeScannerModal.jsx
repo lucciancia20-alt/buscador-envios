@@ -1,13 +1,34 @@
-import { useEffect, useRef, useState } from 'react';
-import { Camera, X, AlertCircle, Loader2 } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Camera, X, AlertCircle, Loader2, ScanText } from 'lucide-react';
 
 const SCANNER_ELEMENT_ID = 'barcode-camera-reader';
+const MAX_CAPTURE_WIDTH = 1024;
 
 export default function BarcodeScannerModal({ open, onClose, onDetected }) {
   const [status, setStatus] = useState('starting'); // starting | ready | error
   const [errorMessage, setErrorMessage] = useState('');
+  const [ocrLoading, setOcrLoading] = useState(false);
+  const [ocrFeedback, setOcrFeedback] = useState('');
   const scannerRef = useRef(null);
   const handledRef = useRef(false);
+
+  const stopScannerSafely = useCallback(async () => {
+    const instance = scannerRef.current;
+    scannerRef.current = null;
+    if (!instance) return;
+    try {
+      if (instance.isScanning) {
+        await instance.stop();
+      }
+    } catch {
+      // Ignora errores al detener si ya estaba detenido
+    }
+    try {
+      instance.clear();
+    } catch {
+      // Ignora errores de limpieza DOM
+    }
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -16,24 +37,8 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
     handledRef.current = false;
     setStatus('starting');
     setErrorMessage('');
-
-    const stopScannerSafely = async () => {
-      const instance = scannerRef.current;
-      scannerRef.current = null;
-      if (!instance) return;
-      try {
-        if (instance.isScanning) {
-          await instance.stop();
-        }
-      } catch {
-        // Ignora errores al detener si ya estaba detenido
-      }
-      try {
-        instance.clear();
-      } catch {
-        // Ignora errores de limpieza DOM
-      }
-    };
+    setOcrLoading(false);
+    setOcrFeedback('');
 
     const startCamera = async () => {
       if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
@@ -103,10 +108,12 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
           setErrorMessage(
             'Permiso de cámara denegado. Habilitá el acceso a la cámara en tu navegador para escanear la etiqueta.'
           );
-        } else if (rawMsg.includes('notfound') || rawMsg.includes('no camera') || rawMsg.includes('overconstrained')) {
-          setErrorMessage(
-            'No se detectó una cámara disponible en este dispositivo.'
-          );
+        } else if (
+          rawMsg.includes('notfound') ||
+          rawMsg.includes('no camera') ||
+          rawMsg.includes('overconstrained')
+        ) {
+          setErrorMessage('No se detectó una cámara disponible en este dispositivo.');
         } else if (rawMsg.includes('notreadable')) {
           setErrorMessage(
             'La cámara está siendo usada por otra aplicación. Cerrala e intentá de nuevo.'
@@ -132,7 +139,74 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
       window.removeEventListener('keydown', handleKeyDown);
       stopScannerSafely();
     };
-  }, [open, onClose, onDetected]);
+  }, [open, onClose, onDetected, stopScannerSafely]);
+
+  const handleReadTextOcr = async () => {
+    if (ocrLoading || status !== 'ready') return;
+
+    const container = document.getElementById(SCANNER_ELEMENT_ID);
+    const video = container?.querySelector('video');
+
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      setOcrFeedback('La cámara todavía no está lista. Esperá un instante e intentá de nuevo.');
+      return;
+    }
+
+    setOcrLoading(true);
+    setOcrFeedback('');
+
+    try {
+      // Recorte centrado sobre el recuadro guía horizontal (86% ancho x 48% alto)
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      const cropW = Math.round(vw * 0.86);
+      const cropH = Math.round(vh * 0.48);
+      const cropX = Math.round((vw - cropW) / 2);
+      const cropY = Math.round((vh - cropH) / 2);
+
+      const scale = Math.min(1, MAX_CAPTURE_WIDTH / cropW);
+      const outW = Math.max(1, Math.round(cropW * scale));
+      const outH = Math.max(1, Math.round(cropH * scale));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = outW;
+      canvas.height = outH;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(video, cropX, cropY, cropW, cropH, 0, 0, outW, outH);
+
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+      const imageBase64 = dataUrl.split(',')[1] || '';
+
+      const response = await fetch('/api/ocr', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageBase64,
+          mimeType: 'image/jpeg',
+        }),
+      });
+
+      const data = await response.json();
+
+      if (data?.ok && data?.code) {
+        if (handledRef.current) return;
+        handledRef.current = true;
+        await stopScannerSafely();
+        onDetected(data.code);
+        onClose();
+        return;
+      }
+
+      setOcrFeedback(
+        data?.error ||
+          'No se pudo leer ningún código claro. Acercá un poco más la cámara e intentá de nuevo.'
+      );
+    } catch {
+      setOcrFeedback('Error de conexión al leer la imagen. Intentá nuevamente.');
+    } finally {
+      setOcrLoading(false);
+    }
+  };
 
   if (!open) return null;
 
@@ -166,7 +240,7 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
         </div>
 
         <p className="mb-4 text-xs text-zinc-400">
-          Apuntá la cámara trasera al código de barras o QR del comprobante de envío.
+          Apuntá al código de barras/QR, o encuadrá un código escrito y tocá &apos;Leer texto&apos;.
         </p>
 
         {/* Contenedor del visor */}
@@ -183,7 +257,7 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
           {status === 'ready' && (
             <div className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center">
               <span className="rounded-full border border-zinc-700/80 bg-zinc-950/80 px-3 py-1 text-[11px] text-zinc-300">
-                Alineá el código de barras dentro del recuadro
+                Encuadrá el código dentro del recuadro
               </span>
             </div>
           )}
@@ -196,11 +270,37 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
           )}
         </div>
 
-        <div className="mt-4 flex justify-end">
+        {ocrFeedback && (
+          <div className="mt-3 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+            <span>{ocrFeedback}</span>
+          </div>
+        )}
+
+        <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <button
+            type="button"
+            onClick={handleReadTextOcr}
+            disabled={status !== 'ready' || ocrLoading}
+            className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition-colors hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {ocrLoading ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Leyendo código...</span>
+              </>
+            ) : (
+              <>
+                <ScanText className="h-4 w-4" />
+                <span>Leer texto / escrito a mano</span>
+              </>
+            )}
+          </button>
+
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-700"
+            className="rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2.5 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-700"
           >
             Cerrar
           </button>
