@@ -68,17 +68,18 @@ export function buildWhatsAppShareUrl(data, summary, origin) {
     data?.associatedPiece && data.associatedPiece.replace(/-/g, '') !== code;
 
   const lines = [
-    `📦 *Seguimiento de envío*: ${code}`,
-    pieceDiffers ? `🔖 Pieza asociada: ${data.associatedPiece}` : null,
-    `📍 *Estado*: ${summary.shortLabel}${latest?.historia ? ` — ${latest.historia}` : ''}`,
+    `\u{1F4E6} *Seguimiento de env\u00edo*: ${code}`,
+    pieceDiffers ? `\u{1F516} Pieza asociada: ${data.associatedPiece}` : null,
+    `\u{1F69A} *Estado*: ${summary.shortLabel}${latest?.historia ? ` - ${latest.historia}` : ''}`,
     latest?.planta || latest?.fecha
-      ? `🏢 ${[latest?.planta, latest?.fecha].filter(Boolean).join(' · ')}`
+      ? `\u{1F4CD} ${[latest?.planta, latest?.fecha].filter(Boolean).join(' · ')}`
       : null,
-    `💬 ${summary.plainExplanation}`,
-    `🔗 Ver seguimiento actualizado: ${origin}/?code=${encodeURIComponent(code)}`,
+    `\u2139\uFE0F ${summary.plainExplanation}`,
+    `\u{1F517} Ver seguimiento actualizado: ${origin}/?code=${encodeURIComponent(code)}`,
   ].filter(Boolean);
 
-  return `https://wa.me/?text=${encodeURIComponent(lines.join('\n'))}`;
+  const mensaje = lines.join('\n');
+  return `https://api.whatsapp.com/send?text=${encodeURIComponent(mensaje)}`;
 }
 
 export default function TrackingResult({ data, onRefresh, loading, retrying }) {
