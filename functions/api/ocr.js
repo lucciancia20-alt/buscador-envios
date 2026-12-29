@@ -1,12 +1,25 @@
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024; // 2 MB
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
-const REQUEST_TIMEOUT_MS = 18000;
-const GEMINI_MODELS = [
-  'gemini-3.0-flash',
-  'gemini-flash-latest',
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
+const FETCH_TIMEOUT_MS = 10000;
+const MODEL_LIST_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutos
+
+const GEMINI_EXCLUDED_TOKENS = [
+  '2.0',
+  'tts',
+  'audio',
+  'image',
+  'live',
+  'embedding',
+  'lite-preview',
 ];
+
+const GROQ_EXCLUDED_TOKENS = ['whisper', 'tts', 'guard', 'embed', 'moderation'];
+
+// Caché en memoria del isolate de Cloudflare Workers
+let cachedGeminiWorkingModel = null;
+let cachedGeminiList = { models: [], expiresAt: 0 };
+let cachedGroqWorkingModel = null;
+let cachedGroqList = { models: [], expiresAt: 0 };
 
 const OCR_PROMPT = `Sos un lector OCR especializado en etiquetas y anotaciones manuscritas de envíos postales de Correo Argentino y paquetería en Argentina.
 Tu ÚNICA tarea es extraer el código de seguimiento postal visible en la imagen.
@@ -30,7 +43,6 @@ function cleanExtractedCode(rawCode) {
   let cleaned = rawCode.replace(/[\s.-]+/g, '').toUpperCase();
   if (!cleaned || cleaned === 'NULL' || cleaned === 'NONE') return null;
 
-  // Corrección conservadora de O/I en bloque numérico de códigos S10
   const s10Candidate = cleaned.match(/^([A-Z]{2})([0-9OI]{5,9})([A-Z]{2})?$/);
   if (s10Candidate) {
     const [, prefix, middle, suffix = ''] = s10Candidate;
@@ -55,7 +67,6 @@ function parseModelResponse(rawText) {
 
   if (!trimmed) return null;
 
-  // 1) JSON directo
   try {
     const parsed = JSON.parse(trimmed);
     if (parsed && Object.prototype.hasOwnProperty.call(parsed, 'code')) {
@@ -65,7 +76,6 @@ function parseModelResponse(rawText) {
     // Continúa a extractores de respaldo
   }
 
-  // 2) Campo "code" dentro de texto con ruido
   const jsonFieldMatch = trimmed.match(/"code"\s*:\s*"([^"]+)"/i);
   if (jsonFieldMatch) {
     return cleanExtractedCode(jsonFieldMatch[1]);
@@ -74,7 +84,6 @@ function parseModelResponse(rawText) {
     return null;
   }
 
-  // 3) Respaldo regex si devolvió texto plano: S10 postal o alfanumérico largo con dígitos
   const normalized = trimmed.toUpperCase();
   const s10Plain = normalized.match(/\b([A-Z]{2}[\s-]?[0-9OI]{5,9}[\s-]?(?:[A-Z]{2})?)\b/);
   if (s10Plain) {
@@ -89,34 +98,91 @@ function parseModelResponse(rawText) {
   return null;
 }
 
-function formatProviderDetail(providerLabel, status, rawErrorBody) {
+function sanitizeErrorText(rawBody) {
   let msg = '';
   try {
-    const parsed = JSON.parse(rawErrorBody || '{}');
+    const parsed = JSON.parse(rawBody || '{}');
     msg = parsed?.error?.message || parsed?.message || '';
   } catch {
-    msg = String(rawErrorBody || '').replace(/<[^>]+>/g, ' ');
+    msg = String(rawBody || '').replace(/<[^>]+>/g, ' ');
   }
 
-  // Sanitiza cualquier posible token o clave antes de exponer o loguear
-  const safeMsg = msg
+  return msg
     .replace(/AIza[0-9A-Za-z\-_]+/g, '[REDACTED]')
     .replace(/gsk_[0-9A-Za-z\-_]+/g, '[REDACTED]')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 140);
+    .slice(0, 120);
+}
 
-  if (status === 429 && !safeMsg) {
-    return `${providerLabel} 429: cuota excedida`;
+function scoreGeminiModel(name) {
+  const lower = name.toLowerCase();
+  const verMatch = lower.match(/gemini-(\d+)(?:\.(\d+))?/);
+  const major = verMatch ? Number(verMatch[1]) : 0;
+  const minor = verMatch && verMatch[2] ? Number(verMatch[2]) : 0;
+
+  let score = major * 1000 + minor * 100;
+  if (lower.includes('flash-latest')) score += 2600;
+  if (!lower.includes('lite')) score += 25;
+  if (!lower.includes('preview') && !lower.includes('exp')) score += 15;
+  return score;
+}
+
+async function discoverGeminiModels(apiKey) {
+  const now = Date.now();
+  if (cachedGeminiList.models.length > 0 && now < cachedGeminiList.expiresAt) {
+    return { ok: true, models: cachedGeminiList.models };
   }
 
-  return safeMsg ? `${providerLabel} ${status}: ${safeMsg}` : `${providerLabel} HTTP ${status}`;
+  try {
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+      method: 'GET',
+      headers: { 'x-goog-api-key': apiKey },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => '');
+      const reason = sanitizeErrorText(errBody);
+      const detail = `list:${res.status}${reason ? ` ${reason}` : ''}`;
+      console.error('[ocr] Gemini', detail);
+      return { ok: false, status: res.status, detail };
+    }
+
+    const json = await res.json();
+    const rawModels = Array.isArray(json?.models) ? json.models : [];
+
+    const filtered = rawModels
+      .filter((m) => {
+        const methods = Array.isArray(m?.supportedGenerationMethods)
+          ? m.supportedGenerationMethods
+          : [];
+        if (!methods.includes('generateContent')) return false;
+
+        const shortName = String(m?.name || '').replace(/^models\//, '');
+        const lower = shortName.toLowerCase();
+        if (!lower.includes('flash')) return false;
+        if (GEMINI_EXCLUDED_TOKENS.some((tok) => lower.includes(tok))) return false;
+        return true;
+      })
+      .map((m) => String(m.name).replace(/^models\//, ''))
+      .sort((a, b) => scoreGeminiModel(b) - scoreGeminiModel(a));
+
+    const unique = [...new Set(filtered)];
+    cachedGeminiList = {
+      models: unique,
+      expiresAt: now + MODEL_LIST_CACHE_TTL_MS,
+    };
+
+    return { ok: true, models: unique };
+  } catch (err) {
+    const detail = `list:ERR ${err.name === 'TimeoutError' ? 'timeout' : err.message}`;
+    console.error('[ocr] Gemini', detail);
+    return { ok: false, status: 0, detail };
+  }
 }
 
 async function callSingleGeminiModel(model, apiKey, base64Data, mimeType) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
   try {
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
@@ -144,15 +210,17 @@ async function callSingleGeminiModel(model, apiKey, base64Data, mimeType) {
             temperature: 0,
           },
         }),
-        signal: controller.signal,
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       }
     );
 
     if (!res.ok) {
       const errBody = await res.text().catch(() => '');
-      const detail = formatProviderDetail(model, res.status, errBody);
-      console.error('[ocr]', detail);
-      return { ok: false, model, status: res.status, detail };
+      const reason = sanitizeErrorText(errBody);
+      const shortName = model.replace(/^gemini-/, '');
+      const detail = `${shortName}:${res.status}${reason ? ` (${reason})` : ''}`;
+      console.error('[ocr] Gemini', detail);
+      return { ok: false, status: res.status, shortDetail: `${shortName}:${res.status}`, reason };
     }
 
     const json = await res.json();
@@ -165,55 +233,129 @@ async function callSingleGeminiModel(model, apiKey, base64Data, mimeType) {
 
     return { ok: true, model, code: parseModelResponse(text) };
   } catch (err) {
-    const detail =
-      err.name === 'AbortError'
-        ? `${model}: tiempo de espera agotado`
-        : `${model}: ${err.message}`;
-    console.error('[ocr]', detail);
-    return { ok: false, model, status: 0, detail };
-  } finally {
-    clearTimeout(timeout);
+    const shortName = model.replace(/^gemini-/, '');
+    const reason = err.name === 'TimeoutError' ? 'timeout' : err.message;
+    console.error('[ocr] Gemini', `${shortName}:ERR ${reason}`);
+    return { ok: false, status: 0, shortDetail: `${shortName}:ERR`, reason };
   }
 }
 
-async function callGeminiCascade(apiKey, base64Data, mimeType) {
-  const summaryParts = [];
-  let firstDetail = '';
+async function runGeminiOcr(apiKey, base64Data, mimeType) {
+  const candidates = [];
 
-  for (const model of GEMINI_MODELS) {
+  if (cachedGeminiWorkingModel) {
+    candidates.push(cachedGeminiWorkingModel);
+  }
+
+  const discovery = await discoverGeminiModels(apiKey);
+  if (!discovery.ok && candidates.length === 0) {
+    return { ok: false, detail: `Gemini[${discovery.detail}]` };
+  }
+
+  for (const m of discovery.models || []) {
+    if (!candidates.includes(m)) {
+      candidates.push(m);
+    }
+    if (candidates.length >= 3) break;
+  }
+
+  if (candidates.length === 0) {
+    return { ok: false, detail: 'Gemini[sin modelos flash disponibles]' };
+  }
+
+  const attempts = [];
+  let firstReason = '';
+
+  for (const model of candidates.slice(0, 3)) {
     const res = await callSingleGeminiModel(model, apiKey, base64Data, mimeType);
     if (res.ok) {
+      cachedGeminiWorkingModel = model;
       return res;
     }
 
-    const shortName = model.replace(/^gemini-/, '');
-    summaryParts.push(`${shortName}:${res.status || 'ERR'}`);
-    if (!firstDetail && res.detail) {
-      firstDetail = res.detail;
+    if (cachedGeminiWorkingModel === model) {
+      cachedGeminiWorkingModel = null;
     }
 
-    // Si la clave misma es rechazada (401/403), no tiene sentido reintentar otros modelos
+    attempts.push(res.shortDetail);
+    if (!firstReason && res.reason) {
+      firstReason = res.reason;
+    }
+
     if (res.status === 401 || res.status === 403) {
       break;
     }
   }
 
-  const compactSummary = summaryParts.join(' | ');
-  const combinedDetail =
-    summaryParts.length > 1
-      ? `${compactSummary} (${firstDetail.slice(0, 120)})`
-      : firstDetail || compactSummary || 'Gemini: sin respuesta';
+  const summary = attempts.join(', ');
+  const detail = firstReason
+    ? `Gemini[${summary} - ${firstReason.slice(0, 90)}]`
+    : `Gemini[${summary}]`;
 
-  return {
-    ok: false,
-    detail: combinedDetail,
-  };
+  return { ok: false, detail };
 }
 
-async function callGroqVision(apiKey, base64Data, mimeType) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+function scoreGroqVisionModel(id) {
+  const lower = id.toLowerCase();
+  let score = 0;
+  if (lower.includes('qwen') && (lower.includes('vl') || lower.includes('vision'))) score += 300;
+  else if (lower.includes('vision')) score += 200;
+  else if (/(?:^|[-_/])vl(?:$|[-_/])/.test(lower) || lower.includes('-vl-')) score += 180;
+  else if (lower.includes('pixtral') || lower.includes('llava')) score += 120;
+  return score;
+}
 
+async function discoverGroqVisionModels(apiKey) {
+  const now = Date.now();
+  if (cachedGroqList.models.length > 0 && now < cachedGroqList.expiresAt) {
+    return { ok: true, models: cachedGroqList.models };
+  }
+
+  try {
+    const res = await fetch('https://api.groq.com/openai/v1/models', {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => '');
+      const reason = sanitizeErrorText(errBody);
+      const detail = `list:${res.status}${reason ? ` ${reason}` : ''}`;
+      console.error('[ocr] Groq', detail);
+      return { ok: false, status: res.status, detail };
+    }
+
+    const json = await res.json();
+    const rawModels = Array.isArray(json?.data) ? json.data : [];
+
+    const filtered = rawModels
+      .filter((m) => {
+        if (m?.active === false) return false;
+        const id = String(m?.id || '');
+        const lower = id.toLowerCase();
+        if (!lower) return false;
+        if (GROQ_EXCLUDED_TOKENS.some((tok) => lower.includes(tok))) return false;
+        return scoreGroqVisionModel(id) > 0;
+      })
+      .map((m) => String(m.id))
+      .sort((a, b) => scoreGroqVisionModel(b) - scoreGroqVisionModel(a));
+
+    const unique = [...new Set(filtered)];
+    cachedGroqList = {
+      models: unique,
+      expiresAt: now + MODEL_LIST_CACHE_TTL_MS,
+    };
+
+    return { ok: true, models: unique };
+  } catch (err) {
+    const detail = `list:ERR ${err.name === 'TimeoutError' ? 'timeout' : err.message}`;
+    console.error('[ocr] Groq', detail);
+    return { ok: false, status: 0, detail };
+  }
+}
+
+async function callSingleGroqModel(model, apiKey, base64Data, mimeType) {
   try {
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
@@ -222,9 +364,8 @@ async function callGroqVision(apiKey, base64Data, mimeType) {
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        model: 'meta-llama/llama-4-scout-17b-16e-instruct',
+        model,
         temperature: 0,
-        response_format: { type: 'json_object' },
         messages: [
           {
             role: 'user',
@@ -240,27 +381,79 @@ async function callGroqVision(apiKey, base64Data, mimeType) {
           },
         ],
       }),
-      signal: controller.signal,
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
 
     if (!res.ok) {
       const errBody = await res.text().catch(() => '');
-      const detail = formatProviderDetail('Groq', res.status, errBody);
-      console.error('[ocr]', detail);
-      return { ok: false, status: res.status, detail };
+      const reason = sanitizeErrorText(errBody);
+      console.error('[ocr] Groq', `${model}:${res.status} ${reason}`);
+      return { ok: false, status: res.status, shortDetail: `${model}:${res.status}`, reason };
     }
 
     const json = await res.json();
     const text = json?.choices?.[0]?.message?.content || '';
-    return { ok: true, code: parseModelResponse(text) };
+    return { ok: true, model, code: parseModelResponse(text) };
   } catch (err) {
-    const detail =
-      err.name === 'AbortError' ? 'Groq: tiempo de espera agotado' : `Groq: ${err.message}`;
-    console.error('[ocr]', detail);
-    return { ok: false, status: 0, detail };
-  } finally {
-    clearTimeout(timeout);
+    const reason = err.name === 'TimeoutError' ? 'timeout' : err.message;
+    console.error('[ocr] Groq', `${model}:ERR ${reason}`);
+    return { ok: false, status: 0, shortDetail: `${model}:ERR`, reason };
   }
+}
+
+async function runGroqOcr(apiKey, base64Data, mimeType) {
+  const candidates = [];
+
+  if (cachedGroqWorkingModel) {
+    candidates.push(cachedGroqWorkingModel);
+  }
+
+  const discovery = await discoverGroqVisionModels(apiKey);
+  if (!discovery.ok && candidates.length === 0) {
+    return { ok: false, detail: `Groq[${discovery.detail}]` };
+  }
+
+  for (const m of discovery.models || []) {
+    if (!candidates.includes(m)) {
+      candidates.push(m);
+    }
+    if (candidates.length >= 2) break;
+  }
+
+  if (candidates.length === 0) {
+    return { ok: false, detail: 'Groq[sin modelos de visión activos en esta cuenta]' };
+  }
+
+  const attempts = [];
+  let firstReason = '';
+
+  for (const model of candidates.slice(0, 2)) {
+    const res = await callSingleGroqModel(model, apiKey, base64Data, mimeType);
+    if (res.ok) {
+      cachedGroqWorkingModel = model;
+      return res;
+    }
+
+    if (cachedGroqWorkingModel === model) {
+      cachedGroqWorkingModel = null;
+    }
+
+    attempts.push(res.shortDetail);
+    if (!firstReason && res.reason) {
+      firstReason = res.reason;
+    }
+
+    if (res.status === 401 || res.status === 403) {
+      break;
+    }
+  }
+
+  const summary = attempts.join(', ');
+  const detail = firstReason
+    ? `Groq[${summary} - ${firstReason.slice(0, 90)}]`
+    : `Groq[${summary}]`;
+
+  return { ok: false, detail };
 }
 
 export async function onRequestPost(context) {
@@ -313,24 +506,36 @@ export async function onRequestPost(context) {
     );
   }
 
+  const errorDetails = [];
   let providerResult = null;
 
   if (geminiKey) {
-    providerResult = await callGeminiCascade(geminiKey, base64Data, mimeType);
-    if (!providerResult.ok && groqKey) {
-      providerResult = await callGroqVision(groqKey, base64Data, mimeType);
+    const geminiRes = await runGeminiOcr(geminiKey, base64Data, mimeType);
+    if (geminiRes.ok) {
+      providerResult = geminiRes;
+    } else if (geminiRes.detail) {
+      errorDetails.push(geminiRes.detail);
     }
-  } else if (groqKey) {
-    providerResult = await callGroqVision(groqKey, base64Data, mimeType);
+  }
+
+  if (!providerResult && groqKey) {
+    const groqRes = await runGroqOcr(groqKey, base64Data, mimeType);
+    if (groqRes.ok) {
+      providerResult = groqRes;
+    } else if (groqRes.detail) {
+      errorDetails.push(groqRes.detail);
+    }
   }
 
   if (!providerResult?.ok) {
+    const combinedDetail = errorDetails.join(' | ') || 'Error del proveedor de visión';
+    console.error('[ocr] Fallo total:', combinedDetail);
     return Response.json(
       {
         ok: false,
         code: 'OCR_PROVIDER_ERROR',
         error: 'No se pudo procesar la imagen en este momento. Intentá de nuevo.',
-        detail: providerResult?.detail || 'Error del proveedor de visión',
+        detail: combinedDetail,
       },
       { status: 502, headers: { 'Cache-Control': 'no-store' } }
     );
