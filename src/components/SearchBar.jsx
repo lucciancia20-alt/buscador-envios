@@ -30,7 +30,9 @@ export default function SearchBar({
   }, []);
 
   useEffect(() => {
-    if (selectTrigger > 0 && inputRef.current) {
+    const isCoarsePointer =
+      typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
+    if (selectTrigger > 0 && inputRef.current && !isCoarsePointer) {
       inputRef.current.focus();
       inputRef.current.select();
     }

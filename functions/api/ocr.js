@@ -1,4 +1,5 @@
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024; // 2 MB
+const MAX_REQUEST_BYTES = Math.ceil(3.5 * 1024 * 1024); // ~3.5 MB antes de JSON.parse
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const GROQ_PRIMARY_MODEL = 'qwen/qwen3.8-27b';
 const GROQ_TIMEOUT_MS = 10000;
@@ -119,13 +120,15 @@ export function autocorrectS10CheckDigit(code) {
 }
 
 const JUNK_LABELED_REGEX =
-  /\b(?:F\.?\s*PAGADO|VENDEDOR|CLIENTE|CP|SUC(?:URSAL)?)\b\s*[:#-]?\s*[A-Z0-9-]{2,20}/gi;
+  /\b(?:F\.?\s*PAGADO|VENDEDOR|CLIENTE|SUC(?:URSAL)?)\b\s*[:#-]?\s*[A-Z0-9-]{2,20}/gi;
+const JUNK_CP_REGEX = /\bCP\b\s*[:#-]?\s*(?:[A-Z]\d{4}[A-Z]{3}|\d{4})(?![A-Z0-9])/gi;
 const JUNK_BRANCH_REGEX = /\b(?:PBA-[A-Z0-9]{2,8}|T\s*&\s*T\s+CP(?:\s+SUC(?:\s+BGS)?)?)\b/gi;
 
 function stripJunkFields(text) {
   return String(text || '')
     .toUpperCase()
     .replace(JUNK_LABELED_REGEX, ' ')
+    .replace(JUNK_CP_REGEX, ' ')
     .replace(JUNK_BRANCH_REGEX, ' ');
 }
 
@@ -138,15 +141,16 @@ export function cleanExtractedCode(rawCode) {
   // Quitar rótulo impreso "T&T" / "T&T:" al inicio
   text = text.replace(/^T\s*&\s*T[\s:.-]*/i, '');
 
-  // Quitar rótulo impreso "TN" / "TN:" cuando precede a un código largo Paq.Ar / E-commerce (12..25 alfanuméricos)
-  // sin afectar códigos S10 que empiezan con TN (ej. TN123456789AR o TN45678)
-  const tnLabeled = text.match(/^TN[\s:.-]*([A-Z0-9]{12,25})$/);
-  if (tnLabeled && /\d{4,}/.test(tnLabeled[1]) && !/^\d{1,9}AR$/.test(tnLabeled[1])) {
-    text = tnLabeled[1];
-  }
-
+  // Compactar espacios, guiones, puntos y dos puntos antes de evaluar prefijo TN
   let cleaned = text.replace(/[\s:.-]+/g, '');
   if (!cleaned || cleaned === 'NULL' || cleaned === 'NONE') return null;
+
+  // Quitar rótulo impreso "TN" cuando precede a un código largo Paq.Ar / E-commerce (12..25 alfanuméricos)
+  // sin afectar códigos S10 que empiezan con TN (ej. TN123456789AR o TN45678)
+  const tnLabeled = cleaned.match(/^TN([A-Z0-9]{12,25})$/);
+  if (tnLabeled && /\d{4,}/.test(tnLabeled[1]) && !/^\d{1,9}AR$/.test(tnLabeled[1])) {
+    cleaned = tnLabeled[1];
+  }
 
   // Si OCR perdió el "&" de "T&T" dejando "TT" pegado a un S10
   const ttS10 = cleaned.match(/^TT([A-Z]{2}[0-9OI]{5,9}(?:[A-Z]{2})?)$/);
@@ -182,11 +186,14 @@ function extractFromFreeText(rawText) {
     if (code) return code;
   }
 
-  // Prioridad 2: Rótulo TN + código largo Paq.Ar / E-commerce (sin el prefijo TN)
-  const tnPaqar = sanitized.match(/\bTN[\s:.-]*([A-Z0-9]{12,25})\b/);
-  if (tnPaqar && /\d{4,}/.test(tnPaqar[1]) && !/^\d{1,9}AR$/.test(tnPaqar[1])) {
-    const code = cleanExtractedCode(tnPaqar[1]);
-    if (code) return code;
+  // Prioridad 2: Rótulo TN + código largo Paq.Ar / E-commerce (con o sin guiones internos, sin prefijo TN)
+  const tnPaqar = sanitized.match(/\bTN[\s:.-]*([A-Z0-9][A-Z0-9-]{11,32})\b/);
+  if (tnPaqar) {
+    const compact = tnPaqar[1].replace(/-/g, '');
+    if (/^[A-Z0-9]{12,25}$/.test(compact) && /\d{4,}/.test(compact) && !/^\d{1,9}AR$/.test(compact)) {
+      const code = cleanExtractedCode(compact);
+      if (code) return code;
+    }
   }
 
   // Prioridad 3: S10 nacional corto o sin AR (ej. CD12345AR o HC606372094)
@@ -672,7 +679,120 @@ async function runGeminiFallback(apiKey, base64Data, mimeType) {
   return { ok: false, detail };
 }
 
+function isLocalHostname(hostname) {
+  return hostname === 'localhost' || hostname === '127.0.0.1';
+}
+
+function isAllowedOrigin(request) {
+  let reqUrl;
+  try {
+    reqUrl = new URL(request.url);
+  } catch {
+    return false;
+  }
+
+  const allowedOrigin = reqUrl.origin;
+  const reqIsLocal = isLocalHostname(reqUrl.hostname);
+
+  const checkOriginString = (candidate) => {
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.origin === allowedOrigin) return true;
+      if (isLocalHostname(parsed.hostname)) return true;
+      return false;
+    } catch {
+      return false;
+    }
+  };
+
+  const originHeader = request.headers.get('origin');
+  if (originHeader) {
+    return checkOriginString(originHeader);
+  }
+
+  const refererHeader = request.headers.get('referer');
+  if (refererHeader) {
+    return checkOriginString(refererHeader);
+  }
+
+  return reqIsLocal;
+}
+
+export function detectImageMimeFromBase64(base64Data) {
+  if (!base64Data || typeof base64Data !== 'string') return null;
+  if (base64Data.length < 16 || base64Data.length % 4 === 1) return null;
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64Data)) return null;
+
+  let binaryHead;
+  try {
+    binaryHead = atob(base64Data.slice(0, 16));
+  } catch {
+    return null;
+  }
+
+  if (binaryHead.length < 12) return null;
+  const b = new Uint8Array(binaryHead.length);
+  for (let i = 0; i < binaryHead.length; i += 1) {
+    b[i] = binaryHead.charCodeAt(i);
+  }
+
+  // JPEG: FF D8 FF
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  // PNG: 89 50 4E 47
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) {
+    return 'image/png';
+  }
+  // WebP: RIFF....WEBP (52 49 46 46 ... 57 45 42 50)
+  if (
+    b[0] === 0x52 &&
+    b[1] === 0x49 &&
+    b[2] === 0x46 &&
+    b[3] === 0x46 &&
+    b[8] === 0x57 &&
+    b[9] === 0x45 &&
+    b[10] === 0x42 &&
+    b[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+
+  return null;
+}
+
 export async function onRequestPost(context) {
+  if (!isAllowedOrigin(context.request)) {
+    return Response.json(
+      { ok: false, code: 'FORBIDDEN_ORIGIN', error: 'Origen no autorizado.' },
+      { status: 403, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  const contentType = String(context.request.headers.get('content-type') || '').toLowerCase();
+  if (!contentType.includes('application/json')) {
+    return Response.json(
+      {
+        ok: false,
+        code: 'UNSUPPORTED_MEDIA_TYPE',
+        error: 'Tipo de contenido no soportado. Se requiere application/json.',
+      },
+      { status: 415, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  const contentLength = Number(context.request.headers.get('content-length') || 0);
+  if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BYTES) {
+    return Response.json(
+      {
+        ok: false,
+        code: 'PAYLOAD_TOO_LARGE',
+        error: 'La solicitud supera el tamaño máximo permitido.',
+      },
+      { status: 413, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
   const groqKey = String(context.env?.GROQ_API_KEY || '').trim();
   const geminiKey = String(context.env?.GEMINI_API_KEY || '').trim();
 
@@ -681,7 +801,7 @@ export async function onRequestPost(context) {
       {
         ok: false,
         code: 'OCR_NOT_CONFIGURED',
-        error: 'Falta configurar la clave de visión en Cloudflare.',
+        error: 'El lector de texto no está disponible en este momento.',
       },
       { status: 503, headers: { 'Cache-Control': 'no-store' } }
     );
@@ -693,7 +813,7 @@ export async function onRequestPost(context) {
   } catch {
     return Response.json(
       { ok: false, code: 'INVALID_REQUEST', error: 'Solicitud JSON inválida.' },
-      { status: 400 }
+      { status: 400, headers: { 'Cache-Control': 'no-store' } }
     );
   }
 
@@ -701,12 +821,11 @@ export async function onRequestPost(context) {
   const base64Data = rawBase64
     .replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '')
     .replace(/\s+/g, '');
-  const mimeType = ALLOWED_MIME_TYPES.has(body?.mimeType) ? body.mimeType : 'image/jpeg';
 
   if (!base64Data) {
     return Response.json(
       { ok: false, code: 'INVALID_IMAGE', error: 'No se recibió una imagen válida.' },
-      { status: 400 }
+      { status: 400, headers: { 'Cache-Control': 'no-store' } }
     );
   }
 
@@ -718,9 +837,22 @@ export async function onRequestPost(context) {
         code: 'IMAGE_TOO_LARGE',
         error: 'La imagen supera el límite de 2 MB.',
       },
-      { status: 413 }
+      { status: 413, headers: { 'Cache-Control': 'no-store' } }
     );
   }
+
+  const detectedMime = detectImageMimeFromBase64(base64Data);
+  if (!detectedMime || !ALLOWED_MIME_TYPES.has(detectedMime)) {
+    return Response.json(
+      {
+        ok: false,
+        code: 'INVALID_IMAGE',
+        error: 'El archivo enviado no es una imagen JPEG, PNG o WebP válida.',
+      },
+      { status: 400, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+  const mimeType = detectedMime;
 
   const errorDetails = [];
   let providerResult = null;
@@ -754,7 +886,6 @@ export async function onRequestPost(context) {
         ok: false,
         code: 'OCR_PROVIDER_ERROR',
         error: 'No se pudo procesar la imagen en este momento. Intentá de nuevo.',
-        detail: combinedDetail,
       },
       { status: 502, headers: { 'Cache-Control': 'no-store' } }
     );

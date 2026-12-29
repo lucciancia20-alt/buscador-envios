@@ -2,7 +2,7 @@ const BASE_URL = 'https://www.correoargentino.com.ar';
 const WS_FACADE_URL = `${BASE_URL}/sites/all/modules/custom/ca_forms/api/wsFacade.php`;
 const TRACK17_BASE = 'https://api.17track.net/track/v2.2';
 const CORREO_ARGENTINO_CARRIER = 10031;
-const REQUEST_TIMEOUT_MS = 14000;
+const REQUEST_TIMEOUT_MS = 9000;
 const CACHE_TTL_SECONDS = 300; // 5 minutos para respuestas con movimientos
 const NOT_FOUND_CACHE_TTL_SECONDS = 60; // 1 minuto para "sin movimientos"
 
@@ -100,14 +100,16 @@ function stripPrintedLabelPrefixes(rawInput) {
   // Quitar rótulo impreso "T&T" / "T&T:" al inicio
   text = text.replace(/^T\s*&\s*T[\s:.-]*/i, '');
 
-  // Quitar rótulo impreso "TN" / "TN:" cuando precede a un código Paq.Ar / E-commerce (12..25 alfanuméricos)
-  // Sin afectar códigos S10 que empiezan con TN (ej. TN123456789AR o TN45678)
-  const tnLabeled = text.match(/^TN[\s:.-]*([A-Z0-9]{12,25})$/);
-  if (tnLabeled && /\d{4,}/.test(tnLabeled[1]) && !/^\d{1,9}AR$/.test(tnLabeled[1])) {
-    text = tnLabeled[1];
-  }
-
+  // Compactar espacios, guiones, puntos y dos puntos antes de evaluar prefijo TN
   let cleaned = text.replace(/[\s:.-]+/g, '');
+  if (!cleaned) return '';
+
+  // Quitar rótulo impreso "TN" cuando precede a un código Paq.Ar / E-commerce (12..25 alfanuméricos)
+  // Sin afectar códigos S10 que empiezan con TN (ej. TN123456789AR o TN45678)
+  const tnLabeled = cleaned.match(/^TN([A-Z0-9]{12,25})$/);
+  if (tnLabeled && /\d{4,}/.test(tnLabeled[1]) && !/^\d{1,9}AR$/.test(tnLabeled[1])) {
+    cleaned = tnLabeled[1];
+  }
 
   // Si un OCR perdió el "&" de "T&T" dejando "TT" pegado a un S10
   const ttS10 = cleaned.match(/^TT([A-Z]{2}\d{5,9}(?:[A-Z]{2})?)$/);
@@ -743,7 +745,22 @@ function buildTestTrackingResponse(parsed) {
 }
 
 export async function onRequestGet(context) {
-  const rawCode = decodeURIComponent(context.params?.code || '');
+  let rawCode = '';
+  try {
+    rawCode = decodeURIComponent(context.params?.code || '');
+  } catch {
+    return Response.json(
+      {
+        ok: false,
+        status: 'INVALID_CODE',
+        code: 'INVALID_CODE',
+        message: 'Código de seguimiento malformado.',
+        officialUrl: OFFICIAL_FORM_URLS.default,
+      },
+      { status: 400, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
   const reqUrl = new URL(context.request.url);
   const bypassCache =
     reqUrl.searchParams.get('refresh') === '1' || reqUrl.searchParams.get('fresh') === '1';
@@ -784,28 +801,37 @@ export async function onRequestGet(context) {
 
   // Caché nativa de Cloudflare Edge (TTL 5 min para resultados con movimientos, 1 min para NOT_FOUND)
   const cache = typeof caches !== 'undefined' ? caches.default : null;
-  const cacheKey = new Request(
-    `https://cache.buscador-envios.local/tracking/${encodeURIComponent(parsed.normalizedCode)}`,
-    { method: 'GET' }
-  );
+  let cacheKey = null;
+  try {
+    cacheKey = new Request(
+      `${reqUrl.origin}/__cache/tracking/${encodeURIComponent(parsed.normalizedCode)}`,
+      { method: 'GET' }
+    );
+  } catch {
+    cacheKey = null;
+  }
 
-  if (!bypassCache && cache) {
-    const cachedResp = await cache.match(cacheKey);
-    if (cachedResp) {
-      const cachedData = await cachedResp.json();
-      const ttl =
-        cachedData?.ok && Array.isArray(cachedData?.movements) && cachedData.movements.length > 0
-          ? CACHE_TTL_SECONDS
-          : NOT_FOUND_CACHE_TTL_SECONDS;
-      return Response.json(
-        { ...cachedData, cached: true },
-        {
-          headers: {
-            'Cache-Control': `public, max-age=${ttl}`,
-            'X-Cache': 'HIT',
-          },
-        }
-      );
+  if (!bypassCache && cache && cacheKey) {
+    try {
+      const cachedResp = await cache.match(cacheKey);
+      if (cachedResp) {
+        const cachedData = await cachedResp.json();
+        const ttl =
+          cachedData?.ok && Array.isArray(cachedData?.movements) && cachedData.movements.length > 0
+            ? CACHE_TTL_SECONDS
+            : NOT_FOUND_CACHE_TTL_SECONDS;
+        return Response.json(
+          { ...cachedData, cached: true },
+          {
+            headers: {
+              'Cache-Control': `public, max-age=${ttl}`,
+              'X-Cache': 'HIT',
+            },
+          }
+        );
+      }
+    } catch {
+      // Si la caché falla o está corrupta, continuar con la consulta en vivo
     }
   }
 
@@ -877,8 +903,12 @@ export async function onRequestGet(context) {
     },
   });
 
-  if (cache && response.status === 200 && cacheTtl > 0) {
-    context.waitUntil(cache.put(cacheKey, response.clone()));
+  if (cache && cacheKey && response.status === 200 && cacheTtl > 0) {
+    try {
+      context.waitUntil(cache.put(cacheKey, response.clone()).catch(() => {}));
+    } catch {
+      // Ignora fallos de escritura en caché en entornos locales/preview
+    }
   }
 
   return response;

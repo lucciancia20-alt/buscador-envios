@@ -10,38 +10,71 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
   const [errorMessage, setErrorMessage] = useState('');
   const [ocrLoading, setOcrLoading] = useState(false);
   const [ocrFeedback, setOcrFeedback] = useState('');
-  const [ocrDetail, setOcrDetail] = useState('');
   const scannerRef = useRef(null);
   const handledRef = useRef(false);
+
+  const releaseVideoTracks = useCallback(() => {
+    const container = document.getElementById(SCANNER_ELEMENT_ID);
+    const videos = container ? container.querySelectorAll('video') : [];
+    videos.forEach((video) => {
+      try {
+        const stream = video.srcObject;
+        if (stream && typeof stream.getTracks === 'function') {
+          stream.getTracks().forEach((track) => {
+            try {
+              track.stop();
+            } catch {
+              // noop
+            }
+          });
+        }
+        video.srcObject = null;
+      } catch {
+        // noop
+      }
+    });
+  }, []);
+
+  const stopInstanceSafely = useCallback(
+    async (instance) => {
+      if (instance && scannerRef.current === instance) {
+        scannerRef.current = null;
+      }
+      if (instance) {
+        try {
+          if (instance.isScanning) {
+            await instance.stop();
+          }
+        } catch {
+          // Ignora errores al detener si ya estaba detenido
+        }
+        try {
+          instance.clear();
+        } catch {
+          // Ignora errores de limpieza DOM
+        }
+      }
+      releaseVideoTracks();
+    },
+    [releaseVideoTracks]
+  );
 
   const stopScannerSafely = useCallback(async () => {
     const instance = scannerRef.current;
     scannerRef.current = null;
-    if (!instance) return;
-    try {
-      if (instance.isScanning) {
-        await instance.stop();
-      }
-    } catch {
-      // Ignora errores al detener si ya estaba detenido
-    }
-    try {
-      instance.clear();
-    } catch {
-      // Ignora errores de limpieza DOM
-    }
-  }, []);
+    await stopInstanceSafely(instance);
+  }, [stopInstanceSafely]);
 
   useEffect(() => {
     if (!open) return;
 
     let cancelled = false;
+    let localInstance = null;
     handledRef.current = false;
     setStatus('starting');
     setErrorMessage('');
     setOcrLoading(false);
     setOcrFeedback('');
-    setOcrDetail('');
 
     const startCamera = async () => {
       if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
@@ -62,7 +95,6 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
           Html5QrcodeSupportedFormats.CODE_128,
           Html5QrcodeSupportedFormats.CODE_39,
           Html5QrcodeSupportedFormats.ITF,
-          Html5QrcodeSupportedFormats.EAN_13,
           Html5QrcodeSupportedFormats.QR_CODE,
         ];
 
@@ -70,6 +102,7 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
           formatsToSupport,
           verbose: false,
         });
+        localInstance = html5QrCode;
         scannerRef.current = html5QrCode;
 
         await html5QrCode.start(
@@ -89,7 +122,7 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
             if (!extracted) return;
 
             handledRef.current = true;
-            await stopScannerSafely();
+            await stopInstanceSafely(html5QrCode);
             onDetected(extracted);
             onClose();
           },
@@ -101,10 +134,13 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
         if (!cancelled) {
           setStatus('ready');
         } else {
-          await stopScannerSafely();
+          await stopInstanceSafely(html5QrCode);
         }
       } catch (err) {
-        if (cancelled) return;
+        if (cancelled) {
+          await stopInstanceSafely(localInstance);
+          return;
+        }
         const rawMsg = String(err?.name || err?.message || err || '').toLowerCase();
 
         if (rawMsg.includes('notallowed') || rawMsg.includes('permission')) {
@@ -133,16 +169,35 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') onClose();
     };
+
+    const handlePageHidden = () => {
+      if (document.visibilityState === 'hidden') {
+        cancelled = true;
+        stopInstanceSafely(localInstance || scannerRef.current);
+        onClose();
+      }
+    };
+
+    const handlePageHide = () => {
+      cancelled = true;
+      stopInstanceSafely(localInstance || scannerRef.current);
+      onClose();
+    };
+
     window.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('visibilitychange', handlePageHidden);
+    window.addEventListener('pagehide', handlePageHide);
 
     startCamera();
 
     return () => {
       cancelled = true;
       window.removeEventListener('keydown', handleKeyDown);
-      stopScannerSafely();
+      document.removeEventListener('visibilitychange', handlePageHidden);
+      window.removeEventListener('pagehide', handlePageHide);
+      stopInstanceSafely(localInstance || scannerRef.current);
     };
-  }, [open, onClose, onDetected, stopScannerSafely]);
+  }, [open, onClose, onDetected, stopInstanceSafely]);
 
   const handleReadTextOcr = async () => {
     if (ocrLoading || status !== 'ready') return;
@@ -157,7 +212,6 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
 
     setOcrLoading(true);
     setOcrFeedback('');
-    setOcrDetail('');
 
     try {
       // Recorte preciso a la región central correspondiente al recuadro blanco guía + 10% de margen
@@ -222,10 +276,8 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
         data?.error ||
           'No se pudo leer ningún código claro. Acercá un poco más la cámara e intentá de nuevo.'
       );
-      setOcrDetail(data?.detail || '');
     } catch {
       setOcrFeedback('Error de conexión al leer la imagen. Intentá nuevamente.');
-      setOcrDetail('');
     } finally {
       setOcrLoading(false);
     }
@@ -242,7 +294,7 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
       aria-labelledby="scanner-modal-title"
     >
       <div
-        className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-900 p-5 shadow-2xl"
+        className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-zinc-800 bg-zinc-900 p-5 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-3 flex items-center justify-between">
@@ -296,14 +348,7 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
         {ocrFeedback && (
           <div className="mt-3 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-            <div className="space-y-0.5">
-              <p>{ocrFeedback}</p>
-              {ocrDetail && (
-                <p className="font-mono text-[11px] text-amber-300/75 break-all">
-                  {ocrDetail}
-                </p>
-              )}
-            </div>
+            <p>{ocrFeedback}</p>
           </div>
         )}
 

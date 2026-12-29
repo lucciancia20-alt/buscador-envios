@@ -178,6 +178,14 @@ export default function App() {
     [handleSearch]
   );
 
+  const handleCloseQr = useCallback(() => {
+    setQrOpen(false);
+  }, []);
+
+  const handleCloseScanner = useCallback(() => {
+    setScannerOpen(false);
+  }, []);
+
   return (
     <div className="flex min-h-screen flex-col bg-zinc-950 text-zinc-100">
       <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-4 py-10 sm:px-6 sm:py-14">
@@ -258,10 +266,10 @@ export default function App() {
         </div>
       </footer>
 
-      <QrModal open={qrOpen} onClose={() => setQrOpen(false)} />
+      <QrModal open={qrOpen} onClose={handleCloseQr} />
       <BarcodeScannerModal
         open={scannerOpen}
-        onClose={() => setScannerOpen(false)}
+        onClose={handleCloseScanner}
         onDetected={handleBarcodeDetected}
       />
     </div>

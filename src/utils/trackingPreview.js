@@ -5,7 +5,8 @@ import {
 } from './prefixMap.js';
 
 const JUNK_LABELED_REGEX =
-  /\b(?:F\.?\s*PAGADO|VENDEDOR|CLIENTE|CP|SUC(?:URSAL)?)\b\s*[:#-]?\s*[A-Z0-9-]{2,20}/gi;
+  /\b(?:F\.?\s*PAGADO|VENDEDOR|CLIENTE|SUC(?:URSAL)?)\b\s*[:#-]?\s*[A-Z0-9-]{2,20}/gi;
+const JUNK_CP_REGEX = /\bCP\b\s*[:#-]?\s*(?:[A-Z]\d{4}[A-Z]{3}|\d{4})(?![A-Z0-9])/gi;
 const JUNK_BRANCH_REGEX = /\b(?:PBA-[A-Z0-9]{2,8}|T\s*&\s*T\s+CP(?:\s+SUC(?:\s+BGS)?)?)\b/gi;
 
 export function normalizeTrackingInput(rawInput) {
@@ -17,14 +18,16 @@ export function normalizeTrackingInput(rawInput) {
   // Quitar rótulo impreso "T&T" / "T&T:" al inicio
   text = text.replace(/^T\s*&\s*T[\s:.-]*/i, '');
 
-  // Quitar rótulo impreso "TN" / "TN:" cuando precede a un código Paq.Ar / E-commerce (12..25 alfanuméricos)
-  // Sin afectar códigos S10 que empiezan con TN (ej. TN123456789AR o TN45678)
-  const tnLabeled = text.match(/^TN[\s:.-]*([A-Z0-9]{12,25})$/);
-  if (tnLabeled && /\d{4,}/.test(tnLabeled[1]) && !/^\d{1,9}AR$/.test(tnLabeled[1])) {
-    text = tnLabeled[1];
-  }
-
+  // Compactar espacios, guiones, puntos y dos puntos antes de evaluar prefijo TN
   let cleaned = text.replace(/[\s:.-]+/g, '');
+  if (!cleaned) return '';
+
+  // Quitar rótulo impreso "TN" cuando precede a un código Paq.Ar / E-commerce (12..25 alfanuméricos)
+  // Sin afectar códigos S10 que empiezan con TN (ej. TN123456789AR o TN45678)
+  const tnLabeled = cleaned.match(/^TN([A-Z0-9]{12,25})$/);
+  if (tnLabeled && /\d{4,}/.test(tnLabeled[1]) && !/^\d{1,9}AR$/.test(tnLabeled[1])) {
+    cleaned = tnLabeled[1];
+  }
 
   // Si un OCR o escáner perdió el "&" de "T&T" dejando "TT" pegado a un S10 completo
   const ttS10 = cleaned.match(/^TT([A-Z]{2}\d{5,9}(?:[A-Z]{2})?)$/);
@@ -56,26 +59,38 @@ export function extractTrackingCode(rawText) {
     }
   }
 
-  // 2) Intento directo si es un código limpio o con rótulo TN / T&T
-  const direct = normalizeTrackingInput(trimmed);
-  if (direct === 'TEST123456789AR') return direct;
-  if (/^[A-Z]{2}\d{9}[A-Z]{2}$/.test(direct)) return direct;
-  if (/^[A-Z]{2}\d{1,9}AR$/.test(direct)) {
-    const [, prefix, digits] = direct.match(/^([A-Z]{2})(\d{1,9})AR$/);
-    return `${prefix}${digits.padStart(9, '0')}AR`;
-  }
-  if (/^[A-Z]{2}\d{5,9}$/.test(direct)) {
-    const [, prefix, digits] = direct.match(/^([A-Z]{2})(\d{5,9})$/);
-    return `${prefix}${digits.padStart(9, '0')}AR`;
-  }
-  if (/^[A-Z0-9]{12,25}$/.test(direct) && /\d{4,}/.test(direct)) {
-    return direct;
+  // 2) Intento directo solo si es una sola línea sin rótulos basura (ej. código limpio o "TN ..." / "T&T ...")
+  const isSingleLine = !/[\r\n]/.test(trimmed);
+  const hasJunkFields =
+    JUNK_LABELED_REGEX.test(trimmed) ||
+    JUNK_CP_REGEX.test(trimmed) ||
+    JUNK_BRANCH_REGEX.test(trimmed);
+  JUNK_LABELED_REGEX.lastIndex = 0;
+  JUNK_CP_REGEX.lastIndex = 0;
+  JUNK_BRANCH_REGEX.lastIndex = 0;
+
+  if (isSingleLine && !hasJunkFields) {
+    const direct = normalizeTrackingInput(trimmed);
+    if (direct === 'TEST123456789AR') return direct;
+    if (/^[A-Z]{2}\d{9}[A-Z]{2}$/.test(direct)) return direct;
+    if (/^[A-Z]{2}\d{1,9}AR$/.test(direct)) {
+      const [, prefix, digits] = direct.match(/^([A-Z]{2})(\d{1,9})AR$/);
+      return `${prefix}${digits.padStart(9, '0')}AR`;
+    }
+    if (/^[A-Z]{2}\d{5,9}$/.test(direct)) {
+      const [, prefix, digits] = direct.match(/^([A-Z]{2})(\d{5,9})$/);
+      return `${prefix}${digits.padStart(9, '0')}AR`;
+    }
+    if (/^[A-Z0-9]{12,25}$/.test(direct) && /\d{4,}/.test(direct)) {
+      return direct;
+    }
   }
 
   // 3) Extracción en texto multilínea / QR / etiqueta completa (descartando basura)
   const sanitized = trimmed
     .toUpperCase()
     .replace(JUNK_LABELED_REGEX, ' ')
+    .replace(JUNK_CP_REGEX, ' ')
     .replace(JUNK_BRANCH_REGEX, ' ');
 
   // Prioridad 1: S10 completo (ej. T&T HC606372094AR -> HC606372094AR)
@@ -84,10 +99,13 @@ export function extractTrackingCode(rawText) {
     return s10Full[1].replace(/[\s-]+/g, '');
   }
 
-  // Prioridad 2: Rótulo TN + código Paq.Ar / E-commerce (12..25 chars con ≥4 dígitos)
-  const tnPaqar = sanitized.match(/\bTN[\s:.-]*([A-Z0-9]{12,25})\b/);
-  if (tnPaqar && /\d{4,}/.test(tnPaqar[1]) && !/^\d{1,9}AR$/.test(tnPaqar[1])) {
-    return tnPaqar[1];
+  // Prioridad 2: Rótulo TN + código Paq.Ar / E-commerce (con o sin guiones internos, 12..25 chars con ≥4 dígitos)
+  const tnPaqar = sanitized.match(/\bTN[\s:.-]*([A-Z0-9][A-Z0-9-]{11,32})\b/);
+  if (tnPaqar) {
+    const compact = tnPaqar[1].replace(/-/g, '');
+    if (/^[A-Z0-9]{12,25}$/.test(compact) && /\d{4,}/.test(compact) && !/^\d{1,9}AR$/.test(compact)) {
+      return compact;
+    }
   }
 
   // Prioridad 3: Paq.Ar / E-commerce suelto (12..25 alfanuméricos con ≥4 dígitos)
