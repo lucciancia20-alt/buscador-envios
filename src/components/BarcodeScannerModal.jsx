@@ -5,9 +5,9 @@ import { recognizeTrackingCodeFromBase64 } from '../utils/ocrClient';
 
 const SCANNER_ELEMENT_ID = 'barcode-camera-reader';
 const MAX_CAPTURE_WIDTH = 900;
-const QRBOX_WIDTH_RATIO = 0.85;
+const QRBOX_WIDTH_RATIO = 0.92;
 const QRBOX_HEIGHT_RATIO = 0.38;
-const QRBOX_MAX_WIDTH = 360;
+const QRBOX_MAX_WIDTH = 420;
 const QRBOX_MAX_HEIGHT = 140;
 const QRBOX_MIN_WIDTH = 180;
 const QRBOX_MIN_HEIGHT = 90;
@@ -23,6 +23,7 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
   const handledRef = useRef(false);
   const lastDetectedRef = useRef('');
   const invalidTimerRef = useRef(null);
+  const audioCtxRef = useRef(null);
 
   const releaseVideoTracks = useCallback(() => {
     const container = document.getElementById(SCANNER_ELEMENT_ID);
@@ -83,6 +84,53 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
     }
   }, []);
 
+  const ensureAudioContext = useCallback(() => {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return null;
+      if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
+        audioCtxRef.current = new AudioCtx();
+      }
+      if (audioCtxRef.current.state === 'suspended') {
+        audioCtxRef.current.resume().catch(() => {});
+      }
+      return audioCtxRef.current;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const playDetectionBeep = useCallback(async () => {
+    try {
+      const ctx = ensureAudioContext();
+      if (!ctx) return;
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1200, now);
+      gain.gain.setValueAtTime(0.12, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.085);
+    } catch {
+      // Ignora restricciones de autoplay o falta de soporte Web Audio
+    }
+  }, [ensureAudioContext]);
+
+  const closeAudioContext = useCallback(() => {
+    const ctx = audioCtxRef.current;
+    audioCtxRef.current = null;
+    if (ctx && ctx.state !== 'closed') {
+      ctx.close().catch(() => {});
+    }
+  }, []);
+
   useEffect(() => {
     if (!open) return;
 
@@ -91,6 +139,7 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
     handledRef.current = false;
     lastDetectedRef.current = '';
     clearInvalidTimer();
+    ensureAudioContext();
     setStatus('starting');
     setErrorMessage('');
     setOcrLoading(false);
@@ -134,8 +183,8 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
             fps: 12,
             videoConstraints: {
               facingMode: 'environment',
-              width: { ideal: 1280 },
-              height: { ideal: 720 },
+              width: { ideal: 1920 },
+              height: { ideal: 1080 },
             },
             qrbox: (viewfinderWidth, viewfinderHeight) => {
               const width = Math.min(Math.floor(viewfinderWidth * QRBOX_WIDTH_RATIO), QRBOX_MAX_WIDTH);
@@ -175,10 +224,11 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
               formatName.includes('QR') || formatId === Html5QrcodeSupportedFormats.QR_CODE;
 
             try {
-              navigator.vibrate?.(40);
+              navigator.vibrate?.(120);
             } catch {
               // noop
             }
+            playDetectionBeep();
 
             setDetectedCode({
               code: extracted,
@@ -252,12 +302,13 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
     return () => {
       cancelled = true;
       clearInvalidTimer();
+      closeAudioContext();
       window.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('visibilitychange', handlePageHidden);
       window.removeEventListener('pagehide', handlePageHide);
       stopInstanceSafely(localInstance || scannerRef.current);
     };
-  }, [open, onClose, stopInstanceSafely, clearInvalidTimer]);
+  }, [open, onClose, stopInstanceSafely, clearInvalidTimer, ensureAudioContext, playDetectionBeep, closeAudioContext]);
 
   const handleConfirmDetected = async () => {
     if (!detectedCode?.code || handledRef.current) return;
@@ -362,6 +413,7 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
       <div
         className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-zinc-800 bg-zinc-900 p-5 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
+        onPointerDown={ensureAudioContext}
       >
         <div className="mb-3 flex items-center justify-between">
           <div className="flex items-center gap-2">
