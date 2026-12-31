@@ -1,18 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, X, AlertCircle, Loader2, ScanText } from 'lucide-react';
+import { Camera, X, AlertCircle, Loader2, ScanText, Search } from 'lucide-react';
 import { extractTrackingCode } from '../utils/trackingPreview';
 import { recognizeTrackingCodeFromBase64 } from '../utils/ocrClient';
 
 const SCANNER_ELEMENT_ID = 'barcode-camera-reader';
 const MAX_CAPTURE_WIDTH = 900;
+const QRBOX_WIDTH_RATIO = 0.85;
+const QRBOX_HEIGHT_RATIO = 0.38;
+const QRBOX_MAX_WIDTH = 360;
+const QRBOX_MAX_HEIGHT = 140;
+const QRBOX_MIN_WIDTH = 180;
+const QRBOX_MIN_HEIGHT = 90;
 
 export default function BarcodeScannerModal({ open, onClose, onDetected }) {
   const [status, setStatus] = useState('starting'); // starting | ready | error
   const [errorMessage, setErrorMessage] = useState('');
   const [ocrLoading, setOcrLoading] = useState(false);
   const [ocrFeedback, setOcrFeedback] = useState('');
+  const [detectedCode, setDetectedCode] = useState(null); // { code: string, type: 'QR' | 'Código de barras' } | null
+  const [invalidNotice, setInvalidNotice] = useState('');
   const scannerRef = useRef(null);
   const handledRef = useRef(false);
+  const lastDetectedRef = useRef('');
+  const invalidTimerRef = useRef(null);
 
   const releaseVideoTracks = useCallback(() => {
     const container = document.getElementById(SCANNER_ELEMENT_ID);
@@ -66,16 +76,27 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
     await stopInstanceSafely(instance);
   }, [stopInstanceSafely]);
 
+  const clearInvalidTimer = useCallback(() => {
+    if (invalidTimerRef.current) {
+      clearTimeout(invalidTimerRef.current);
+      invalidTimerRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
     if (!open) return;
 
     let cancelled = false;
     let localInstance = null;
     handledRef.current = false;
+    lastDetectedRef.current = '';
+    clearInvalidTimer();
     setStatus('starting');
     setErrorMessage('');
     setOcrLoading(false);
     setOcrFeedback('');
+    setDetectedCode(null);
+    setInvalidNotice('');
 
     const startCamera = async () => {
       if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
@@ -101,6 +122,7 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
 
         const html5QrCode = new Html5Qrcode(SCANNER_ELEMENT_ID, {
           formatsToSupport,
+          experimentalFeatures: { useBarCodeDetectorIfSupported: true },
           verbose: false,
         });
         localInstance = html5QrCode;
@@ -110,22 +132,58 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
           { facingMode: 'environment' },
           {
             fps: 12,
+            videoConstraints: {
+              facingMode: 'environment',
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+            },
             qrbox: (viewfinderWidth, viewfinderHeight) => {
-              const width = Math.min(Math.floor(viewfinderWidth * 0.86), 340);
-              const height = Math.min(Math.floor(viewfinderHeight * 0.42), 140);
-              return { width: Math.max(width, 180), height: Math.max(height, 90) };
+              const width = Math.min(Math.floor(viewfinderWidth * QRBOX_WIDTH_RATIO), QRBOX_MAX_WIDTH);
+              const height = Math.min(
+                Math.floor(viewfinderHeight * QRBOX_HEIGHT_RATIO),
+                QRBOX_MAX_HEIGHT
+              );
+              return {
+                width: Math.max(width, QRBOX_MIN_WIDTH),
+                height: Math.max(height, QRBOX_MIN_HEIGHT),
+              };
             },
             aspectRatio: 1.333,
           },
-          async (decodedText) => {
+          (decodedText, decodedResult) => {
             if (handledRef.current || cancelled) return;
             const extracted = extractTrackingCode(decodedText || '');
-            if (!extracted) return;
+            if (!extracted) {
+              setInvalidNotice('Código leído no es un envío válido');
+              clearInvalidTimer();
+              invalidTimerRef.current = setTimeout(() => {
+                setInvalidNotice('');
+                invalidTimerRef.current = null;
+              }, 2000);
+              return;
+            }
 
-            handledRef.current = true;
-            await stopInstanceSafely(html5QrCode);
-            onDetected(extracted);
-            onClose();
+            clearInvalidTimer();
+            setInvalidNotice('');
+
+            if (lastDetectedRef.current === extracted) return;
+            lastDetectedRef.current = extracted;
+
+            const formatName = String(decodedResult?.result?.format?.formatName || '').toUpperCase();
+            const formatId = decodedResult?.result?.format?.format;
+            const isQr =
+              formatName.includes('QR') || formatId === Html5QrcodeSupportedFormats.QR_CODE;
+
+            try {
+              navigator.vibrate?.(40);
+            } catch {
+              // noop
+            }
+
+            setDetectedCode({
+              code: extracted,
+              type: isQr ? 'QR' : 'Código de barras',
+            });
           },
           () => {
             // Frame sin código detectado: ignorar silenciosamente
@@ -193,12 +251,23 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
 
     return () => {
       cancelled = true;
+      clearInvalidTimer();
       window.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('visibilitychange', handlePageHidden);
       window.removeEventListener('pagehide', handlePageHide);
       stopInstanceSafely(localInstance || scannerRef.current);
     };
-  }, [open, onClose, onDetected, stopInstanceSafely]);
+  }, [open, onClose, stopInstanceSafely, clearInvalidTimer]);
+
+  const handleConfirmDetected = async () => {
+    if (!detectedCode?.code || handledRef.current) return;
+    handledRef.current = true;
+    clearInvalidTimer();
+    const codeToSearch = detectedCode.code;
+    await stopScannerSafely();
+    onDetected(codeToSearch);
+    onClose();
+  };
 
   const handleReadTextOcr = async () => {
     if (ocrLoading || status !== 'ready') return;
@@ -224,8 +293,14 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
       let cropH;
 
       if (videoRect.width > 0 && videoRect.height > 0) {
-        const boxCssW = Math.max(Math.min(Math.floor(videoRect.width * 0.86), 340), 180);
-        const boxCssH = Math.max(Math.min(Math.floor(videoRect.height * 0.42), 140), 90);
+        const boxCssW = Math.max(
+          Math.min(Math.floor(videoRect.width * QRBOX_WIDTH_RATIO), QRBOX_MAX_WIDTH),
+          QRBOX_MIN_WIDTH
+        );
+        const boxCssH = Math.max(
+          Math.min(Math.floor(videoRect.height * QRBOX_HEIGHT_RATIO), QRBOX_MAX_HEIGHT),
+          QRBOX_MIN_HEIGHT
+        );
         const marginFactor = 1.1; // ~10% margen de seguridad
         const ratioW = Math.min(1, (boxCssW * marginFactor) / videoRect.width);
         const ratioH = Math.min(1, (boxCssH * marginFactor) / videoRect.height);
@@ -233,7 +308,7 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
         cropH = Math.round(vh * ratioH);
       } else {
         cropW = Math.round(vw * 0.85);
-        cropH = Math.round(vh * 0.46);
+        cropH = Math.round(vh * 0.42);
       }
 
       const cropX = Math.max(0, Math.round((vw - cropW) / 2));
@@ -323,7 +398,37 @@ export default function BarcodeScannerModal({ open, onClose, onDetected }) {
             </div>
           )}
 
-          {status === 'ready' && (
+          {status === 'ready' && detectedCode && (
+            <div className="absolute inset-x-3 bottom-3 z-20 flex justify-center">
+              <button
+                type="button"
+                onClick={handleConfirmDetected}
+                className="flex w-full items-center justify-between gap-2.5 rounded-xl bg-cyan-500 px-3.5 py-2.5 text-left text-zinc-950 shadow-none transition-colors hover:bg-cyan-400 active:bg-cyan-600"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <Search className="h-4 w-4 shrink-0" />
+                  <div className="min-w-0 leading-tight">
+                    <div className="truncate text-xs font-bold">
+                      {detectedCode.type}: {detectedCode.code}
+                    </div>
+                    <div className="text-[11px] font-medium text-zinc-900">
+                      Tocar para buscar
+                    </div>
+                  </div>
+                </div>
+              </button>
+            </div>
+          )}
+
+          {status === 'ready' && !detectedCode && invalidNotice && (
+            <div className="pointer-events-none absolute inset-x-3 bottom-2 z-10 flex justify-center">
+              <span className="rounded-full border border-amber-400/50 bg-zinc-950/90 px-3 py-1 text-[11px] font-medium text-amber-200">
+                {invalidNotice}
+              </span>
+            </div>
+          )}
+
+          {status === 'ready' && !detectedCode && !invalidNotice && (
             <div className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center">
               <span className="rounded-full border border-zinc-700/80 bg-zinc-950/80 px-3 py-1 text-[11px] text-zinc-300">
                 Encuadrá el código dentro del recuadro
